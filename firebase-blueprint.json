@@ -1,0 +1,239 @@
+{
+  "entities": {
+    "ShowtimeOccupancy": {
+      "title": "ShowtimeOccupancy",
+      "description": "Tracks booked seat IDs for a specific venue, movie, date, and showtime slot.",
+      "type": "object",
+      "properties": {
+        "showtimeKey": {
+          "type": "string",
+          "description": "Composite key venueId::movieId::dateId::showtime",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "venueId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "movieId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20,
+          "pattern": "^[0-9\\-]+$"
+        },
+        "showtime": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "bookedSeatIds": {
+          "type": "array",
+          "description": "Bounded list (max 204) of seat IDs booked in this showtime"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "showtimeKey",
+        "venueId",
+        "movieId",
+        "dateId",
+        "showtime",
+        "bookedSeatIds",
+        "updatedAt"
+      ]
+    },
+    "BookingRecord": {
+      "title": "BookingRecord",
+      "description": "Confirmed cinema ticket pass with attendee contact details, seat selection, add-ons, and INR payment breakdown.",
+      "type": "object",
+      "properties": {
+        "bookingCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "showtimeKey": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "venueId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "venueName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "hallName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "movieId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "movieTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "dateId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20,
+          "pattern": "^[0-9\\-]+$"
+        },
+        "dateLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "showtime": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "seatIds": {
+          "type": "array",
+          "description": "1 to 8 seat IDs included in the reservation"
+        },
+        "seatSummary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 400
+        },
+        "reclineMode": {
+          "type": "string",
+          "enum": ["upright", "lounge", "full"]
+        },
+        "addonsSummary": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "addonsSubtotal": {
+          "type": "number"
+        },
+        "ticketSubtotal": {
+          "type": "number"
+        },
+        "convenienceFee": {
+          "type": "number"
+        },
+        "gstAmount": {
+          "type": "number"
+        },
+        "grandTotal": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "guestName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "guestEmail": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "guestPhone": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 25
+        },
+        "status": {
+          "type": "string",
+          "enum": ["confirmed", "cancelled"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "bookingCode",
+        "ownerUid",
+        "showtimeKey",
+        "venueId",
+        "venueName",
+        "hallName",
+        "movieId",
+        "movieTitle",
+        "dateId",
+        "dateLabel",
+        "showtime",
+        "seatIds",
+        "seatSummary",
+        "reclineMode",
+        "addonsSummary",
+        "addonsSubtotal",
+        "ticketSubtotal",
+        "convenienceFee",
+        "gstAmount",
+        "grandTotal",
+        "paymentMethod",
+        "guestName",
+        "guestEmail",
+        "guestPhone",
+        "status",
+        "createdAt"
+      ]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Server-managed administrator role records.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 160
+        }
+      },
+      "required": ["email"]
+    }
+  },
+  "firestore": {
+    "/showtimes/{showtimeId}": {
+      "schema": { "$ref": "#/entities/ShowtimeOccupancy" },
+      "description": "Booked seat IDs per showtime slot"
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/BookingRecord" },
+      "description": "Confirmed user ticket passes and itemized billing records"
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Trusted administrator lookup documents"
+    }
+  }
+}

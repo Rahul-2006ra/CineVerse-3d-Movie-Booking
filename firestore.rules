@@ -1,0 +1,160 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'rahulrkudlur@gmail.com'
+      );
+    }
+
+    function isValidShowtimeOccupancy(data) {
+      return data.keys().hasAll([
+        'showtimeKey', 'venueId', 'movieId', 'dateId', 'showtime', 'bookedSeatIds', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'showtimeKey', 'venueId', 'movieId', 'dateId', 'showtime', 'bookedSeatIds', 'updatedAt'
+      ]) &&
+      data.showtimeKey is string && data.showtimeKey.size() >= 3 && data.showtimeKey.size() <= 160 &&
+      data.venueId is string && data.venueId.size() >= 1 && data.venueId.size() <= 80 && data.venueId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.movieId is string && data.movieId.size() >= 1 && data.movieId.size() <= 80 && data.movieId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.dateId is string && data.dateId.size() >= 8 && data.dateId.size() <= 20 && data.dateId.matches('^[0-9\\-]+$') &&
+      data.showtime is string && data.showtime.size() >= 4 && data.showtime.size() <= 20 &&
+      data.bookedSeatIds is list && data.bookedSeatIds.size() <= 204 &&
+      (data.bookedSeatIds.size() == 0 || data.bookedSeatIds[0] is string) &&
+      data.updatedAt == request.time;
+    }
+
+    function isValidBookingRecord(data) {
+      return data.keys().hasAll([
+        'bookingCode', 'ownerUid', 'showtimeKey', 'venueId', 'venueName', 'hallName',
+        'movieId', 'movieTitle', 'dateId', 'dateLabel', 'showtime', 'seatIds',
+        'seatSummary', 'reclineMode', 'addonsSummary', 'addonsSubtotal',
+        'ticketSubtotal', 'convenienceFee', 'gstAmount', 'grandTotal',
+        'paymentMethod', 'guestName', 'guestEmail', 'guestPhone', 'status', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'bookingCode', 'ownerUid', 'showtimeKey', 'venueId', 'venueName', 'hallName',
+        'movieId', 'movieTitle', 'dateId', 'dateLabel', 'showtime', 'seatIds',
+        'seatSummary', 'reclineMode', 'addonsSummary', 'addonsSubtotal',
+        'ticketSubtotal', 'convenienceFee', 'gstAmount', 'grandTotal',
+        'paymentMethod', 'guestName', 'guestEmail', 'guestPhone', 'status', 'createdAt'
+      ]) &&
+      data.bookingCode is string && data.bookingCode.size() >= 6 && data.bookingCode.size() <= 24 && data.bookingCode.matches('^[A-Z0-9\\-]+$') &&
+      data.ownerUid is string && isValidId(data.ownerUid) &&
+      data.showtimeKey is string && data.showtimeKey.size() >= 3 && data.showtimeKey.size() <= 160 &&
+      data.venueId is string && data.venueId.size() >= 1 && data.venueId.size() <= 80 && data.venueId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.venueName is string && data.venueName.size() >= 1 && data.venueName.size() <= 120 &&
+      data.hallName is string && data.hallName.size() >= 1 && data.hallName.size() <= 120 &&
+      data.movieId is string && data.movieId.size() >= 1 && data.movieId.size() <= 80 && data.movieId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.movieTitle is string && data.movieTitle.size() >= 1 && data.movieTitle.size() <= 160 &&
+      data.dateId is string && data.dateId.size() >= 8 && data.dateId.size() <= 20 && data.dateId.matches('^[0-9\\-]+$') &&
+      data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 60 &&
+      data.showtime is string && data.showtime.size() >= 4 && data.showtime.size() <= 20 &&
+      data.seatIds is list && data.seatIds.size() >= 1 && data.seatIds.size() <= 8 && data.seatIds[0] is string &&
+      data.seatSummary is string && data.seatSummary.size() >= 2 && data.seatSummary.size() <= 400 &&
+      data.reclineMode in ['upright', 'lounge', 'full'] &&
+      data.addonsSummary is string && data.addonsSummary.size() <= 400 &&
+      data.addonsSubtotal is number && data.addonsSubtotal >= 0 &&
+      data.ticketSubtotal is number && data.ticketSubtotal >= 0 &&
+      data.convenienceFee is number && data.convenienceFee >= 0 &&
+      data.gstAmount is number && data.gstAmount >= 0 &&
+      data.grandTotal is number && data.grandTotal >= 0 &&
+      data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 80 &&
+      data.guestName is string && data.guestName.size() >= 2 && data.guestName.size() <= 100 &&
+      data.guestEmail is string && data.guestEmail.size() >= 5 && data.guestEmail.size() <= 160 &&
+      data.guestPhone is string && data.guestPhone.size() >= 10 && data.guestPhone.size() <= 25 &&
+      data.status in ['confirmed', 'cancelled'] &&
+      data.createdAt is timestamp;
+    }
+
+    match /showtimes/{showtimeId} {
+      allow get: if isValidId(showtimeId);
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(showtimeId) &&
+        isValidShowtimeOccupancy(incoming()) &&
+        incoming().bookedSeatIds.size() <= 8;
+      allow update: if isVerifiedUser() &&
+        isValidId(showtimeId) &&
+        isValidShowtimeOccupancy(incoming()) &&
+        (
+          isAdmin() ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['bookedSeatIds', 'updatedAt']) &&
+            incoming().showtimeKey == existing().showtimeKey &&
+            incoming().venueId == existing().venueId &&
+            incoming().movieId == existing().movieId &&
+            incoming().dateId == existing().dateId &&
+            incoming().showtime == existing().showtime &&
+            incoming().bookedSeatIds.size() >= existing().bookedSeatIds.size() &&
+            incoming().bookedSeatIds.size() <= 204 &&
+            incoming().bookedSeatIds.hasAll(existing().bookedSeatIds)
+          )
+        );
+      allow delete: if isAdmin() && isValidId(showtimeId);
+    }
+
+    match /bookings/{bookingId} {
+      allow get: if isVerifiedUser() && isValidId(bookingId) && (
+        existing().ownerUid == request.auth.uid || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.ownerUid == request.auth.uid || isAdmin()
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(bookingId) &&
+        isValidBookingRecord(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'confirmed' &&
+        incoming().createdAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(bookingId) &&
+        isValidBookingRecord(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid &&
+            existing().status == 'confirmed' &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (
+        request.auth.uid == userId || isAdmin()
+      );
+      allow list, create, update, delete: if false;
+    }
+  }
+}

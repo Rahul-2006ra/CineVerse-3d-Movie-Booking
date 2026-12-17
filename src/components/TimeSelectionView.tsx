@@ -1,0 +1,346 @@
+import { useMemo, useRef } from 'react';
+import {
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Film,
+  MapPin,
+  Sparkles,
+} from 'lucide-react';
+import {
+  MOVIES,
+  SHOWTIMES,
+  VENUES,
+  type MovieOption,
+  type ShowDateOption,
+  type ShowtimeOption,
+  type VenueOption,
+} from '../data/movies';
+import { formatCurrency, generateSeats, getShowtimeKey } from '../utils/seating';
+
+interface TimeSelectionViewProps {
+  selectedVenue: VenueOption;
+  selectedMovie: MovieOption;
+  showDates: ShowDateOption[];
+  selectedDateId: string;
+  selectedShowtime: ShowtimeOption;
+  bookedExtraByShowtime: Record<string, string[]>;
+  onSelectVenue: (venueId: string) => void;
+  onSelectMovie: (movieId: string) => void;
+  onSelectDate: (dateId: string) => void;
+  onSelectShowtime: (showtime: ShowtimeOption) => void;
+  onContinueToSeats: () => void;
+}
+
+export function TimeSelectionView({
+  selectedVenue,
+  selectedMovie,
+  showDates,
+  selectedDateId,
+  selectedShowtime,
+  bookedExtraByShowtime,
+  onSelectVenue,
+  onSelectMovie,
+  onSelectDate,
+  onSelectShowtime,
+  onContinueToSeats,
+}: TimeSelectionViewProps) {
+  const dateStripRef = useRef<HTMLDivElement>(null);
+
+  const scrollDateStrip = (dir: 'left' | 'right') => {
+    const el = dateStripRef.current;
+    if (!el) return;
+    el.scrollBy({
+      left: dir === 'left' ? -280 : 280,
+      behavior: 'smooth',
+    });
+  };
+
+  // Precompute live open seat counts across all 8 movies × 4 showtimes for the active venue + date
+  const openSeatsMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const movie of MOVIES) {
+      for (const time of SHOWTIMES) {
+        const key = getShowtimeKey(selectedVenue.id, movie.id, selectedDateId, time);
+        const extra = new Set(bookedExtraByShowtime[key] ?? []);
+        const openCount = generateSeats(
+          selectedVenue.id,
+          movie.id,
+          selectedDateId,
+          time,
+          extra,
+        ).filter((s) => !s.isBooked).length;
+        map[`${movie.id}::${time}`] = openCount;
+      }
+    }
+    return map;
+  }, [selectedVenue.id, selectedDateId, bookedExtraByShowtime]);
+
+  const activeDateOption =
+    showDates.find((d) => d.id === selectedDateId) ?? showDates[0];
+
+  return (
+    <main className="flex-1 overflow-y-auto bg-[#080b12] px-4 py-6 lg:px-8">
+      <div className="mx-auto max-w-6xl space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-4">
+          <div>
+            <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">
+              Select Cinema, Date, Feature & Showtime
+            </h1>
+            <p className="mt-1 text-sm text-slate-400">
+              {selectedVenue.name} · {selectedVenue.hallName} · {activeDateOption?.label}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onContinueToSeats}
+            className="flex items-center gap-2 rounded-lg bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-cyan-400"
+          >
+            <span>Proceed to 3D Seat Map</span>
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Indian Cinema Venue Strip */}
+        <section aria-label="Theater venues">
+          <h2 className="mb-2.5 text-xs font-semibold tracking-wider text-slate-400">
+            Cinema Venue
+          </h2>
+          <div className="grid gap-3 md:grid-cols-3">
+            {VENUES.map((venue) => {
+              const active = venue.id === selectedVenue.id;
+              return (
+                <button
+                  key={venue.id}
+                  type="button"
+                  onClick={() => onSelectVenue(venue.id)}
+                  className={`rounded-xl border p-3.5 text-left transition-colors ${
+                    active
+                      ? 'border-amber-400/60 bg-amber-500/10 text-white'
+                      : 'border-white/10 bg-[#0d121d] text-slate-300 hover:border-white/25'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <MapPin className="h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+                    <span className="font-display text-sm font-semibold text-white">
+                      {venue.name}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 font-mono text-xs text-cyan-300 tabular-nums">
+                    {formatCurrency(venue.pricing.frontStandardPrice)} –{' '}
+                    {formatCurrency(venue.pricing.reclinerRowLPrice)}
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-400">{venue.specs}</p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Horizontal 15-Day Rolling Date Strip */}
+        <section aria-label="Show dates">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="text-xs font-semibold tracking-wider text-slate-400">
+                15-Day Rolling Schedule
+              </h2>
+              {showDates.length > 0 && (
+                <span className="text-xs text-slate-500 tabular-nums">
+                  ({showDates[0].dateNum} – {showDates[showDates.length - 1].dateNum})
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => scrollDateStrip('left')}
+                aria-label="Scroll dates left"
+                className="flex h-7 w-7 items-center justify-center rounded-md border border-white/12 bg-[#0d121d] text-slate-300 transition-colors hover:border-white/25 hover:text-white"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollDateStrip('right')}
+                aria-label="Scroll dates right"
+                className="flex h-7 w-7 items-center justify-center rounded-md border border-white/12 bg-[#0d121d] text-slate-300 transition-colors hover:border-white/25 hover:text-white"
+              >
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={dateStripRef}
+            data-testid="rolling-15-day-strip"
+            className="flex items-stretch gap-2 overflow-x-auto pb-2"
+          >
+            {showDates.map((d) => {
+              const active = d.id === selectedDateId;
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  data-date-id={d.id}
+                  aria-pressed={active}
+                  onClick={() => onSelectDate(d.id)}
+                  className={`relative flex min-w-[78px] shrink-0 flex-col items-center justify-center rounded-xl border px-3 py-2.5 text-center transition-colors ${
+                    active
+                      ? 'border-cyan-400/70 bg-cyan-500/15 text-white shadow-sm'
+                      : 'border-white/10 bg-[#0d121d] text-slate-300 hover:border-white/25 hover:text-white'
+                  }`}
+                >
+                  {d.isToday ? (
+                    <span className="mb-1 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-emerald-300">
+                      Today
+                    </span>
+                  ) : (
+                    <span className="mb-1 text-[11px] font-medium text-slate-400">
+                      {d.shortDay}
+                    </span>
+                  )}
+                  <span className="font-mono text-lg font-bold leading-none tabular-nums">
+                    {d.dateNumber}
+                  </span>
+                  <span className="mt-1 text-[11px] font-medium text-slate-400">
+                    {d.monthShort}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 8-Movie Catalog Cards + 4 Live Showtime Slots */}
+        <section aria-label="Now showing movies" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold tracking-wider text-slate-400">
+              Now Showing · {MOVIES.length} Features Running Across All {showDates.length} Days
+            </h2>
+            <span className="text-xs text-slate-500">
+              Showing availability for {activeDateOption?.label}
+            </span>
+          </div>
+
+          <div className="grid gap-4">
+            {MOVIES.map((movie) => {
+              const isSelected = movie.id === selectedMovie.id;
+              return (
+                <div
+                  key={movie.id}
+                  data-movie-id={movie.id}
+                  className={`rounded-xl border p-4 sm:p-5 transition-colors ${
+                    isSelected
+                      ? 'border-cyan-400/50 bg-[#0f1726]'
+                      : 'border-white/10 bg-[#0d121d] hover:border-white/20'
+                  }`}
+                >
+                  <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+                    <div className="flex items-start gap-4 min-w-0 flex-1">
+                      {/* Procedural Poster Miniature */}
+                      <button
+                        type="button"
+                        onClick={() => onSelectMovie(movie.id)}
+                        aria-label={`Select ${movie.subtitle}`}
+                        className="flex h-28 w-[88px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-lg border border-white/15 px-1.5 py-2 text-center transition-transform hover:scale-[1.03]"
+                        style={{
+                          background: `linear-gradient(155deg, ${movie.accentHex}38 0%, #090d16 65%, ${movie.secondaryHex}30 100%)`,
+                        }}
+                      >
+                        <div className="flex w-full items-center justify-between">
+                          <Film className="h-3 w-3 text-slate-200" aria-hidden="true" />
+                          <span className="rounded bg-black/50 px-1 py-0.5 font-mono text-[9px] font-semibold text-amber-200">
+                            {movie.rating}
+                          </span>
+                        </div>
+                        <span className="w-full break-words font-display text-[11px] font-bold leading-tight text-white line-clamp-2">
+                          {movie.subtitle}
+                        </span>
+                        <span className="w-full truncate font-mono text-[9px] font-semibold text-cyan-200">
+                          {movie.format}
+                        </span>
+                      </button>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-display text-lg font-semibold text-white">
+                            {movie.subtitle}
+                          </h3>
+                          <span className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-200">
+                            {movie.rating}
+                          </span>
+                          {isSelected && (
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-cyan-300">
+                              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                              Active Feature
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="mt-1 text-xs text-slate-400">
+                          {movie.format} · {movie.genre} · {movie.runtime} ·{' '}
+                          {movie.languages.join(', ')}
+                        </p>
+                        <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-300">
+                          {movie.synopsis}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center shrink-0">
+                      {SHOWTIMES.map((time) => {
+                        const openCount = openSeatsMap[`${movie.id}::${time}`] ?? 0;
+                        const activeSlot = isSelected && selectedShowtime === time;
+                        const isFillingFast = openCount < 105;
+
+                        return (
+                          <button
+                            key={time}
+                            type="button"
+                            onClick={() => {
+                              onSelectMovie(movie.id);
+                              onSelectShowtime(time);
+                            }}
+                            className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                              activeSlot
+                                ? 'border-cyan-400 bg-cyan-500 text-slate-950'
+                                : 'border-white/12 bg-[#090d16] text-slate-200 hover:border-cyan-400/50 hover:bg-[#121929]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums">
+                              <Clock className="h-3 w-3" aria-hidden="true" />
+                              <span>{time}</span>
+                            </div>
+                            <div
+                              className={`mt-1 flex items-center gap-1.5 text-[11px] tabular-nums ${
+                                activeSlot ? 'text-slate-900 font-semibold' : 'text-slate-400'
+                              }`}
+                            >
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  activeSlot
+                                    ? 'bg-slate-950'
+                                    : isFillingFast
+                                      ? 'bg-amber-400'
+                                      : 'bg-emerald-400'
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <span>{openCount} open</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}

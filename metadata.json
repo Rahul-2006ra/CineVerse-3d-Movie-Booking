@@ -1,0 +1,8 @@
+{
+  "name": "CineVerse 3D",
+  "description": "High-FPS 3D IMAX auditorium seat booking and spatial cinema preview.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
