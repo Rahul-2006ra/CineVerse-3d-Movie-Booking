@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MOVIES, SHOWTIMES, generateRollingShowDates } from '../data/movies';
+import {
+  CITIES,
+  MOVIES,
+  SHOWTIMES,
+  VENUES,
+  generateRollingShowDates,
+  getFirstAvailableShowtime,
+  isShowtimeInPast,
+} from '../data/movies';
+import { calculateBoxOfficeAnalytics } from './analytics';
 import {
   CAMERA_BOUNDS,
   CAMERA_PRESETS,
@@ -8,6 +17,7 @@ import {
   computeSeatInspectionPose,
   computeSeatPovPose,
   computeSeatViewingStats,
+  findBestAvailableSeats,
   getMinSafeCameraY,
   orbitCameraSpherical,
 } from './cameraPresets';
@@ -15,12 +25,15 @@ import {
   AUDITORIUM_ROWS,
   FOOD_ADDONS,
   calculateBookingSummary,
+  evaluatePromoCode,
   formatCurrency,
+  generatePickupCode,
   generateSeats,
   getShowtimeKey,
   toShowtimeDocId,
   toggleSeatSelection,
   validateGuestForm,
+  type ConfirmedTicket,
 } from './seating';
 
 test('generates 204 seats across rows A-L with venue-specific INR pricing', () => {
@@ -309,5 +322,111 @@ test('calculateBookingSummary includes F&B add-ons and toShowtimeDocId produces 
   const docId = toShowtimeDocId(key);
   assert.ok(/^[a-zA-Z0-9_-]+$/.test(docId));
 });
+
+test('multi-city venues cover Bengaluru default, Mumbai, Hyderabad, and Delhi NCR with past-showtime detection', () => {
+  assert.equal(CITIES[0].id, 'bengaluru');
+  for (const city of CITIES) {
+    const cityVenues = VENUES.filter((v) => v.cityId === city.id);
+    assert.ok(cityVenues.length >= 3, `Expected 3 venue tiers in ${city.name}`);
+  }
+
+  const midday = new Date(2026, 11, 19, 15, 0, 0); // 3:00 PM local
+  assert.equal(isShowtimeInPast('2026-12-19', '10:15 AM', midday), true);
+  assert.equal(isShowtimeInPast('2026-12-19', '01:45 PM', midday), true);
+  assert.equal(isShowtimeInPast('2026-12-19', '06:30 PM', midday), false);
+  assert.equal(isShowtimeInPast('2026-12-20', '10:15 AM', midday), false);
+  assert.equal(getFirstAvailableShowtime('2026-12-19', midday), '06:30 PM');
+
+  const lateNight = new Date(2026, 11, 19, 23, 30, 0);
+  assert.equal(getFirstAvailableShowtime('2026-12-19', lateNight), null);
+});
+
+test('evaluatePromoCode validates WELCOME100, POPCORN50, thresholds, and invalid codes', () => {
+  const seats = generateSeats('pvr-luxe', 'avengers-doomsday', '2026-12-17', '06:30 PM');
+  const g9 = seats.find((s) => s.id === 'G9')!; // 300
+  const l10 = seats.find((s) => s.id === 'L10')!; // 600
+
+  assert.ok(evaluatePromoCode('WELCOME100', 300, 0).error);
+  assert.equal(evaluatePromoCode('welcome100', 900, 0).discount, 100);
+  assert.ok(evaluatePromoCode('POPCORN50', 900, 0).error);
+  assert.equal(evaluatePromoCode('POPCORN50', 300, 220).discount, 50);
+  assert.ok(evaluatePromoCode('FAKE999', 900, 220).error);
+
+  // Integrated into summary: 900 tickets + 220 popcorn - 100 WELCOME100 + 70 fee + 13 GST = 1103
+  const discounted = calculateBookingSummary(
+    [g9, l10],
+    { 'salted-popcorn': 1 },
+    'WELCOME100',
+  );
+  assert.equal(discounted.promoCode, 'WELCOME100');
+  assert.equal(discounted.promoDiscount, 100);
+  assert.equal(discounted.total, 1103);
+  assert.match(generatePickupCode('CV3D-TEST01'), /^FB-\d{4}$/);
+});
+
+test('findBestAvailableSeats picks contiguous same-row center-block seats for 2, 3, and 4 guests', () => {
+  const seats = generateSeats('pvr-luxe', 'avengers-doomsday', '2026-12-17', '06:30 PM');
+  for (const groupSize of [2, 3, 4] as const) {
+    const picked = findBestAvailableSeats(seats, groupSize);
+    assert.equal(picked.length, groupSize);
+    const row = picked[0].row;
+    const block = picked[0].block;
+    for (let i = 0; i < picked.length; i++) {
+      assert.equal(picked[i].isBooked, false);
+      assert.equal(picked[i].row, row);
+      assert.equal(picked[i].block, block);
+      if (i > 0) {
+        assert.equal(picked[i].number, picked[i - 1].number + 1);
+      }
+    }
+    const stats = computeSeatViewingStats(picked[Math.floor(groupSize / 2)]);
+    assert.ok(stats.comfortHeadline.includes('•'));
+  }
+});
+
+test('calculateBoxOfficeAnalytics aggregates ticket, F&B, fee, GST, promo, and occupancy totals accurately', () => {
+  const seats = generateSeats('pvr-luxe', 'avengers-doomsday', '2026-12-17', '06:30 PM');
+  const g9 = seats.find((s) => s.id === 'G9')!;
+  const g10 = seats.find((s) => s.id === 'G10')!;
+  const summary = calculateBookingSummary([g9, g10], { 'salted-popcorn': 1 }, 'WELCOME100');
+  // 600 tickets + 220 popcorn - 100 promo + 70 fee + 13 GST = 803
+  const mockTicket: ConfirmedTicket = {
+    bookingCode: 'CV3D-ANL001',
+    showtimeKey: 'pvr-luxe::avengers-doomsday::2026-12-17::06:30 PM',
+    venueId: 'pvr-luxe',
+    venueName: 'PVR Luxe Lounge (Koramangala)',
+    movieId: 'avengers-doomsday',
+    movieTitle: 'Avengers: Doomsday — IMAX 3D',
+    hallName: 'Audi 01 • Grand Laser Dome',
+    dateId: '2026-12-17',
+    dateLabel: 'Today · Thu, Dec 17',
+    showtime: '06:30 PM',
+    seats: [g9, g10],
+    reclineMode: 'lounge',
+    addons: [{ id: 'salted-popcorn', name: 'Classic Salted Popcorn', unitPrice: 220, quantity: 1, lineTotal: 220 }],
+    pickupCode: 'FB-4321',
+    summary,
+    guest: { fullName: 'Aarav Sharma', email: 'aarav@example.in', phone: '+91 98765 43210' },
+    paymentMethod: 'UPI (GPay / PhonePe / Paytm)',
+    issuedAt: new Date().toISOString(),
+  };
+
+  const analytics = calculateBoxOfficeAnalytics([mockTicket], {
+    [mockTicket.showtimeKey]: ['G9', 'G10'],
+  });
+  assert.equal(analytics.totalBookings, 1);
+  assert.equal(analytics.totalSeatsSold, 2);
+  assert.equal(analytics.grossTicketSales, 600);
+  assert.equal(analytics.fnbRevenue, 220);
+  assert.equal(analytics.platformConvenienceFees, 70);
+  assert.equal(analytics.gstCollected, 13);
+  assert.equal(analytics.promoDiscountsGiven, 100);
+  assert.equal(analytics.totalNetRevenue, 803);
+  assert.equal(analytics.occupancyPercent, 1);
+  assert.equal(analytics.byVenue.length, 1);
+  assert.equal(analytics.byMovie.length, 1);
+  assert.equal(analytics.byPaymentMethod.length, 1);
+});
+
 
 

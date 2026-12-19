@@ -71,6 +71,8 @@ export interface SeatViewingStats {
   offCenterDeg: number;
   qualityBadge: ViewQualityBadge;
   qualityPercent: number;
+  acousticZone: string;
+  comfortHeadline: string;
 }
 
 export const SCREEN_CENTER_Z = -12.6;
@@ -320,11 +322,93 @@ export function computeSeatViewingStats(seat: SeatData): SeatViewingStats {
     qualityBadge = 'Wide Angle';
   }
 
+  let acousticZone = 'Surround Field Zone';
+  if (offCenterDeg <= 9 && seat.rowIndex >= 4 && seat.rowIndex <= 10) {
+    acousticZone = 'Center Acoustic Zone';
+  } else if (seat.rowIndex >= 10 && offCenterDeg <= 14) {
+    acousticZone = 'VIP Recliner Acoustic Zone';
+  } else if (seat.rowIndex <= 2) {
+    acousticZone = 'Front Bass Immersion Zone';
+  }
+
+  const comfortHeadline =
+    qualityBadge === 'Prime Center'
+      ? `${qualityPercent}% Eye-Level Sweet Spot • ${acousticZone}`
+      : `${qualityPercent}% ${qualityBadge} • ${acousticZone}`;
+
   return {
     distanceMeters,
     offCenterDeg,
     qualityBadge,
     qualityPercent,
+    acousticZone,
+    comfortHeadline,
   };
+}
+
+/**
+ * Recommends the best contiguous available group of seats (2, 3, or 4) inside the
+ * same row and block (never splitting across an aisle), ranked by center-axis
+ * alignment, ergonomic row sweet-spot (F-J peak, then K-L recliners), and viewing score.
+ */
+export function findBestAvailableSeats(
+  seats: SeatData[],
+  groupSize: 2 | 3 | 4,
+): SeatData[] {
+  const byRowBlock = new Map<string, SeatData[]>();
+  for (const seat of seats) {
+    const key = `${seat.row}-${seat.block}`;
+    const list = byRowBlock.get(key) ?? [];
+    list.push(seat);
+    byRowBlock.set(key, list);
+  }
+
+  let bestGroup: SeatData[] = [];
+  let bestScore = -Infinity;
+
+  for (const group of byRowBlock.values()) {
+    group.sort((a, b) => a.number - b.number);
+    for (let i = 0; i <= group.length - groupSize; i++) {
+      const slice = group.slice(i, i + groupSize);
+      let valid = true;
+      for (let j = 0; j < slice.length; j++) {
+        if (slice[j].isBooked) {
+          valid = false;
+          break;
+        }
+        if (j > 0 && slice[j].number !== slice[j - 1].number + 1) {
+          valid = false;
+          break;
+        }
+      }
+      if (!valid) continue;
+
+      const avgX = slice.reduce((s, seat) => s + seat.position[0], 0) / groupSize;
+      const avgQuality =
+        slice.reduce((s, seat) => s + computeSeatViewingStats(seat).qualityPercent, 0) /
+        groupSize;
+      const rowIdx = slice[0].rowIndex;
+      // Strongest preference for center prime rows (F-I), slight boost for K/L loungers
+      const rowBonus =
+        rowIdx >= 5 && rowIdx <= 8
+          ? 14
+          : rowIdx === 9
+            ? 10
+            : rowIdx >= 10
+              ? 8
+              : rowIdx >= 3
+                ? 4
+                : -8;
+      const blockBonus = slice[0].block === 'center' ? 12 : -10;
+      const score = avgQuality + rowBonus + blockBonus - Math.abs(avgX) * 2.8;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestGroup = slice;
+      }
+    }
+  }
+
+  return bestGroup;
 }
 

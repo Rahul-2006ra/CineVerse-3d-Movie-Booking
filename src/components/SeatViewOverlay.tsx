@@ -128,10 +128,11 @@ export function SeatViewOverlay({
                 <span className="text-slate-600" aria-hidden="true">
                   ·
                 </span>
-                <span>
-                  <strong className={QUALITY_TEXT_CLASSES[stats.qualityBadge]}>
-                    {stats.qualityBadge} ({stats.qualityPercent}%)
-                  </strong>
+                <span
+                  data-testid="seat-comfort-headline"
+                  className={`rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-semibold ${QUALITY_TEXT_CLASSES[stats.qualityBadge]}`}
+                >
+                  {stats.comfortHeadline}
                 </span>
               </div>
             </div>

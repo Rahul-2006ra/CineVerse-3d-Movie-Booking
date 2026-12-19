@@ -224,6 +224,11 @@ function fillMovieBackdrop(
       bg.addColorStop(0.5, '#111836');
       bg.addColorStop(1, '#060811');
       break;
+    default:
+      bg.addColorStop(0, '#050914');
+      bg.addColorStop(0.5, `${movie.accentHex}38`);
+      bg.addColorStop(1, '#070a14');
+      break;
   }
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);

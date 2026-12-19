@@ -22,13 +22,27 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
+  FOOD_ADDONS,
+  generateSeats,
   toShowtimeDocId,
+  type AddonSelection,
   type ConfirmedTicket,
 } from '../utils/seating';
+import type { ReclineMode } from '../utils/cameraPresets';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
+export class CloudSeatConflictError extends Error {
+  conflictedSeats: string[];
+
+  constructor(message: string, conflictedSeats: string[]) {
+    super(message);
+    this.name = 'CloudSeatConflictError';
+    this.conflictedSeats = conflictedSeats;
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -155,30 +169,39 @@ export async function syncBookingToFirestore(
       const existingSeats: string[] = showtimeSnap.exists()
         ? ((showtimeSnap.data().bookedSeatIds as string[]) ?? [])
         : [];
+      const existingSet = new Set(existingSeats);
+      const conflicted = newSeatIds.filter((id) => existingSet.has(id));
+      if (conflicted.length > 0) {
+        throw new CloudSeatConflictError(
+          `Seats ${conflicted.join(', ')} were just booked by another user. Please pick different seats.`,
+          conflicted,
+        );
+      }
+
       const mergedSeats = Array.from(new Set([...existingSeats, ...newSeatIds]));
 
       tx.set(showtimeRef, {
-        showtimeKey: ticket.showtimeKey,
-        venueId: ticket.venueId,
-        movieId: ticket.movieId,
-        dateId: ticket.dateId,
-        showtime: ticket.showtime,
+        showtimeKey: ticket.showtimeKey.slice(0, 160),
+        venueId: ticket.venueId.slice(0, 80),
+        movieId: ticket.movieId.slice(0, 80),
+        dateId: ticket.dateId.slice(0, 20),
+        showtime: ticket.showtime.slice(0, 20),
         bookedSeatIds: mergedSeats,
         updatedAt: serverTimestamp(),
       });
 
       tx.set(bookingRef, {
-        bookingCode: ticket.bookingCode,
+        bookingCode: ticket.bookingCode.slice(0, 24),
         ownerUid: user.uid,
-        showtimeKey: ticket.showtimeKey,
-        venueId: ticket.venueId,
-        venueName: ticket.venueName,
-        hallName: ticket.hallName,
-        movieId: ticket.movieId,
-        movieTitle: ticket.movieTitle,
-        dateId: ticket.dateId,
-        dateLabel: ticket.dateLabel,
-        showtime: ticket.showtime,
+        showtimeKey: ticket.showtimeKey.slice(0, 160),
+        venueId: ticket.venueId.slice(0, 80),
+        venueName: ticket.venueName.slice(0, 120),
+        hallName: ticket.hallName.slice(0, 120),
+        movieId: ticket.movieId.slice(0, 80),
+        movieTitle: ticket.movieTitle.slice(0, 160),
+        dateId: ticket.dateId.slice(0, 20),
+        dateLabel: ticket.dateLabel.slice(0, 60),
+        showtime: ticket.showtime.slice(0, 20),
         seatIds: newSeatIds,
         seatSummary,
         reclineMode: ticket.reclineMode,
@@ -188,7 +211,7 @@ export async function syncBookingToFirestore(
         convenienceFee: ticket.summary.convenienceFee,
         gstAmount: ticket.summary.gstAmount,
         grandTotal: ticket.summary.total,
-        paymentMethod: ticket.paymentMethod,
+        paymentMethod: ticket.paymentMethod.slice(0, 80),
         guestName: ticket.guest.fullName.trim().slice(0, 100),
         guestEmail: ticket.guest.email.trim().slice(0, 160),
         guestPhone: ticket.guest.phone.trim().slice(0, 25),
@@ -197,13 +220,37 @@ export async function syncBookingToFirestore(
       });
     });
   } catch (error) {
+    if (error instanceof CloudSeatConflictError) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, `bookings/${ticket.bookingCode}`);
   }
 }
 
-export async function fetchCloudBookingCodesForUser(
+function parseAddonsSummary(summary: string): AddonSelection[] {
+  if (!summary || !summary.trim()) return [];
+  const items: AddonSelection[] = [];
+  for (const part of summary.split(',')) {
+    const match = part.trim().match(/^(.+?)\s+x(\d+)$/i);
+    if (!match) continue;
+    const name = match[1].trim();
+    const quantity = Math.max(1, Math.min(10, Number(match[2]) || 1));
+    const catalog = FOOD_ADDONS.find((f) => f.name.toLowerCase() === name.toLowerCase());
+    const unitPrice = catalog?.price ?? 0;
+    items.push({
+      id: catalog?.id ?? name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      name: catalog?.name ?? name,
+      unitPrice,
+      quantity,
+      lineTotal: unitPrice * quantity,
+    });
+  }
+  return items;
+}
+
+export async function fetchCloudBookingsForUser(
   uid: string,
-): Promise<string[]> {
+): Promise<ConfirmedTicket[]> {
   const path = 'bookings';
   try {
     const q = query(
@@ -212,8 +259,120 @@ export async function fetchCloudBookingCodesForUser(
       limit(40),
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.id);
+    const tickets: ConfirmedTicket[] = [];
+    for (const d of snap.docs) {
+      const data = d.data();
+      if (data.status === 'cancelled') continue;
+      const venueId = typeof data.venueId === 'string' ? data.venueId : 'pvr-luxe';
+      const movieId = typeof data.movieId === 'string' ? data.movieId : 'avengers-doomsday';
+      const dateId = typeof data.dateId === 'string' ? data.dateId : '';
+      const showtime = typeof data.showtime === 'string' ? data.showtime : '06:30 PM';
+      const seatIds = Array.isArray(data.seatIds)
+        ? data.seatIds.filter((s): s is string => typeof s === 'string')
+        : [];
+      const seatCatalog = generateSeats(venueId, movieId, dateId, showtime);
+      const seatMap = new Map(seatCatalog.map((s) => [s.id, s]));
+      const seats = seatIds
+        .map((id) => seatMap.get(id))
+        .filter((s): s is NonNullable<typeof s> => Boolean(s));
+      const reclineRaw = data.reclineMode;
+      const reclineMode: ReclineMode =
+        reclineRaw === 'upright' || reclineRaw === 'lounge' || reclineRaw === 'full'
+          ? reclineRaw
+          : 'lounge';
+      const createdAtTs = data.createdAt as { toDate?: () => Date } | undefined;
+      const issuedAt =
+        createdAtTs && typeof createdAtTs.toDate === 'function'
+          ? createdAtTs.toDate().toISOString()
+          : new Date().toISOString();
+
+      tickets.push({
+        bookingCode: typeof data.bookingCode === 'string' ? data.bookingCode : d.id,
+        showtimeKey:
+          typeof data.showtimeKey === 'string'
+            ? data.showtimeKey
+            : `${venueId}::${movieId}::${dateId}::${showtime}`,
+        venueId,
+        venueName: typeof data.venueName === 'string' ? data.venueName : venueId,
+        hallName: typeof data.hallName === 'string' ? data.hallName : '',
+        movieId,
+        movieTitle: typeof data.movieTitle === 'string' ? data.movieTitle : movieId,
+        dateId,
+        dateLabel: typeof data.dateLabel === 'string' ? data.dateLabel : dateId,
+        showtime,
+        seats,
+        reclineMode,
+        addons: parseAddonsSummary(
+          typeof data.addonsSummary === 'string' ? data.addonsSummary : '',
+        ),
+        summary: {
+          count: seatIds.length,
+          ticketSubtotal: Number(data.ticketSubtotal) || 0,
+          addonsSubtotal: Number(data.addonsSubtotal) || 0,
+          promoCode: typeof data.promoCode === 'string' ? data.promoCode : null,
+          promoDiscount: Number(data.promoDiscount) || 0,
+          convenienceFee: Number(data.convenienceFee) || 0,
+          gstAmount: Number(data.gstAmount) || 0,
+          total: Number(data.grandTotal) || 0,
+        },
+        guest: {
+          fullName: typeof data.guestName === 'string' ? data.guestName : '',
+          email: typeof data.guestEmail === 'string' ? data.guestEmail : '',
+          phone: typeof data.guestPhone === 'string' ? data.guestPhone : '',
+        },
+        paymentMethod: typeof data.paymentMethod === 'string' ? data.paymentMethod : 'UPI',
+        issuedAt,
+        syncedToCloud: true,
+      });
+    }
+    return tickets.sort(
+      (a, b) => new Date(b.issuedAt).getTime() - new Date(a.issuedAt).getTime(),
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchCloudBookingCodesForUser(
+  uid: string,
+): Promise<string[]> {
+  const tickets = await fetchCloudBookingsForUser(uid);
+  return tickets.map((t) => t.bookingCode);
+}
+
+/**
+ * Atomically marks a booking as cancelled and removes its seats from the
+ * Firestore showtime occupancy document when the user is signed in.
+ */
+export async function syncCancellationToFirestore(
+  ticket: ConfirmedTicket,
+  user: User,
+): Promise<void> {
+  if (!user.emailVerified) return;
+  const showtimeDocId = toShowtimeDocId(ticket.showtimeKey);
+  const showtimeRef = doc(db, 'showtimes', showtimeDocId);
+  const bookingRef = doc(db, 'bookings', ticket.bookingCode);
+  const releasedSeats = new Set(ticket.seats.map((s) => s.id));
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const bookingSnap = await tx.get(bookingRef);
+      if (bookingSnap.exists()) {
+        tx.update(bookingRef, { status: 'cancelled' });
+      }
+      const showtimeSnap = await tx.get(showtimeRef);
+      if (showtimeSnap.exists()) {
+        const existingSeats: string[] = Array.isArray(showtimeSnap.data().bookedSeatIds)
+          ? (showtimeSnap.data().bookedSeatIds as string[])
+          : [];
+        const remaining = existingSeats.filter((id) => !releasedSeats.has(id));
+        tx.update(showtimeRef, {
+          bookedSeatIds: remaining,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch {
+    // Server store remains authoritative if cloud sync fails or lacks admin permission
   }
 }

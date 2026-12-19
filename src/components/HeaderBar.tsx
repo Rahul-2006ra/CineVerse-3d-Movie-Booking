@@ -1,7 +1,17 @@
-import { Film, Calendar, MapPin, ChevronDown, Ticket, Cloud } from 'lucide-react';
+import {
+  BarChart3,
+  Calendar,
+  ChevronDown,
+  Clock,
+  Cloud,
+  Film,
+  MapPin,
+  Ticket,
+  Wallet,
+} from 'lucide-react';
 import {
   BOOKING_STEPS,
-  MOVIES,
+  CITIES,
   SHOWTIMES,
   VENUES,
   type BookingStepId,
@@ -12,55 +22,105 @@ import {
 } from '../data/movies';
 
 interface HeaderBarProps {
+  movies: MovieOption[];
+  walletBalance: number;
+  selectedCityId: string;
   selectedVenue: VenueOption;
   selectedMovie: MovieOption;
   showDates: ShowDateOption[];
   selectedDateId: string;
   selectedShowtime: ShowtimeOption;
   activeStep: BookingStepId;
+  isBoxOfficeOpen: boolean;
   hasConfirmedTicket: boolean;
   bookingsCount: number;
   cloudUserEmail: string | null;
+  holdRemainingSeconds: number | null;
+  onSelectCity: (cityId: string) => void;
   onSelectVenue: (venueId: string) => void;
   onSelectMovie: (movieId: string) => void;
   onSelectDate: (dateId: string) => void;
   onSelectShowtime: (showtime: ShowtimeOption) => void;
   onSelectStep: (step: BookingStepId) => void;
+  onToggleBoxOffice: () => void;
   onOpenMyBookings: () => void;
   onToggleCloudSignIn: () => void;
 }
 
+function formatCountdown(totalSec: number): string {
+  const clamped = Math.max(0, totalSec);
+  const m = Math.floor(clamped / 60);
+  const s = clamped % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 export function HeaderBar({
+  movies,
+  walletBalance,
+  selectedCityId,
   selectedVenue,
   selectedMovie,
   showDates,
   selectedDateId,
   selectedShowtime,
   activeStep,
+  isBoxOfficeOpen,
   hasConfirmedTicket,
   bookingsCount,
   cloudUserEmail,
+  holdRemainingSeconds,
+  onSelectCity,
   onSelectVenue,
   onSelectMovie,
   onSelectDate,
   onSelectShowtime,
   onSelectStep,
+  onToggleBoxOffice,
   onOpenMyBookings,
   onToggleCloudSignIn,
 }: HeaderBarProps) {
+  const cityVenues = VENUES.filter((v) => v.cityId === selectedCityId);
+  const venueOptions = cityVenues.length > 0 ? cityVenues : VENUES;
   return (
     <header className="flex-none border-b border-white/10 bg-[#0b101b]/95 shadow-lg print:hidden">
       {/* Top Bar: Brand, Movie, Indian Theater Venue, Date & Showtime Chips */}
       <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2 sm:px-4 sm:py-3 lg:px-6">
         {/* Brand, Movie Selector & Theater Venue Selector */}
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
-          <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
-            <div className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-lg border border-cyan-400/30 bg-cyan-500/15 text-cyan-300">
-              <Film className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+          <div className="flex w-full sm:w-auto items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
+              <div className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-lg border border-cyan-400/30 bg-cyan-500/15 text-cyan-300">
+                <Film className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+              </div>
+              <span className="font-display text-base sm:text-lg font-bold tracking-tight text-white">
+                CineVerse 3D
+              </span>
             </div>
-            <span className="font-display text-base sm:text-lg font-bold tracking-tight text-white">
-              CineVerse 3D
-            </span>
+
+            <div className="flex items-center gap-1.5 sm:hidden">
+              <button
+                type="button"
+                onClick={onToggleBoxOffice}
+                aria-pressed={isBoxOfficeOpen}
+                title="Box Office & Revenue Analytics"
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                  isBoxOfficeOpen
+                    ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                    : 'border-white/12 bg-[#121826] text-slate-300'
+                }`}
+              >
+                <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Revenue</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenMyBookings}
+                className="inline-flex items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/12 px-2 py-1 text-[11px] font-semibold text-cyan-200 whitespace-nowrap transition-colors"
+              >
+                <Ticket className="h-3 w-3" aria-hidden="true" />
+                <span>Passes{bookingsCount > 0 ? ` (${bookingsCount})` : ''}</span>
+              </button>
+            </div>
           </div>
 
           <div className="hidden h-5 w-px bg-white/10 sm:block" aria-hidden="true" />
@@ -76,7 +136,7 @@ export function HeaderBar({
               onChange={(e) => onSelectMovie(e.target.value)}
               className="max-w-[195px] sm:max-w-[245px] truncate appearance-none rounded-lg border border-white/12 bg-[#131a2a] py-1 sm:py-1.5 pl-2.5 sm:pl-3 pr-7 sm:pr-8 text-xs sm:text-sm font-medium text-slate-100 transition-colors hover:border-white/25 focus:border-cyan-400 focus:outline-none"
             >
-              {MOVIES.map((m) => (
+              {movies.map((m) => (
                 <option key={m.id} value={m.id} className="bg-[#111827] text-slate-100">
                   {m.title}
                 </option>
@@ -84,6 +144,30 @@ export function HeaderBar({
             </select>
             <ChevronDown
               className="pointer-events-none absolute right-2 h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-400"
+              aria-hidden="true"
+            />
+          </div>
+
+          {/* City Selector */}
+          <div className="relative flex min-w-0 items-center">
+            <label htmlFor="city-selector" className="sr-only">
+              Select city
+            </label>
+            <select
+              id="city-selector"
+              data-testid="city-selector"
+              value={selectedCityId}
+              onChange={(e) => onSelectCity(e.target.value)}
+              className="appearance-none rounded-lg border border-white/12 bg-[#131a2a] py-1 sm:py-1.5 pl-2.5 pr-6 sm:pr-7 text-xs font-medium text-slate-200 transition-colors hover:border-white/25 focus:border-cyan-400 focus:outline-none"
+            >
+              {CITIES.map((c) => (
+                <option key={c.id} value={c.id} className="bg-[#111827] text-slate-100">
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="pointer-events-none absolute right-1.5 sm:right-2 h-3 w-3 sm:h-3.5 sm:w-3.5 text-slate-400"
               aria-hidden="true"
             />
           </div>
@@ -99,13 +183,14 @@ export function HeaderBar({
             </label>
             <select
               id="venue-selector"
+              data-testid="venue-selector"
               value={selectedVenue.id}
               onChange={(e) => onSelectVenue(e.target.value)}
-              className="max-w-[215px] sm:max-w-[260px] truncate appearance-none rounded-lg border border-amber-400/25 bg-[#131a2a] py-1 sm:py-1.5 pl-8 pr-7 sm:pr-8 text-xs sm:text-sm font-medium text-amber-100 transition-colors hover:border-amber-400/50 focus:border-cyan-400 focus:outline-none"
+              className="max-w-[190px] sm:max-w-[250px] truncate appearance-none rounded-lg border border-amber-400/25 bg-[#131a2a] py-1 sm:py-1.5 pl-8 pr-7 sm:pr-8 text-xs sm:text-sm font-medium text-amber-100 transition-colors hover:border-amber-400/50 focus:border-cyan-400 focus:outline-none"
             >
-              {VENUES.map((v) => (
+              {venueOptions.map((v) => (
                 <option key={v.id} value={v.id} className="bg-[#111827] text-slate-100">
-                  {v.name}
+                  {v.shortName}
                 </option>
               ))}
             </select>
@@ -188,21 +273,22 @@ export function HeaderBar({
       <div className="border-t border-white/[0.07] bg-[#080c15]">
         <nav
           aria-label="Booking progress"
-          className="mx-auto flex max-w-[1680px] items-center justify-between gap-1.5 sm:gap-2 px-2 py-1.5 sm:px-4 sm:py-2 lg:px-6"
+          className="mx-auto flex max-w-[1680px] items-center justify-between gap-2 px-2 py-1.5 sm:px-4 sm:py-2 lg:px-6"
         >
-          <div className="flex min-w-0 items-center gap-0.5 sm:gap-2">
+          <div className="flex min-w-0 flex-1 items-center justify-between sm:justify-start gap-0.5 sm:gap-2 overflow-x-auto">
             {BOOKING_STEPS.map((step, index) => {
-              const isActive = activeStep === step.id;
+              const isActive = activeStep === step.id && !isBoxOfficeOpen;
               const activeIdx = BOOKING_STEPS.findIndex((s) => s.id === activeStep);
               const isCompleted = index < activeIdx || (step.id === 'ticket' && hasConfirmedTicket);
 
               return (
-                <div key={step.id} className="flex items-center gap-0.5 sm:gap-2">
+                <div key={step.id} className="flex items-center gap-0.5 sm:gap-2 shrink-0">
                   <button
                     type="button"
+                    data-testid={`step-btn-${step.id}`}
                     onClick={() => onSelectStep(step.id)}
                     aria-current={isActive ? 'step' : undefined}
-                    className={`rounded-md px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    className={`rounded-md px-2 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                       isActive
                         ? 'border border-cyan-400/50 bg-cyan-500/15 text-cyan-300'
                         : isCompleted
@@ -225,10 +311,36 @@ export function HeaderBar({
             })}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <span className="hidden xl:inline text-xs text-slate-400 whitespace-nowrap">
-              {selectedVenue.name} · {selectedVenue.specs}
-            </span>
+          <div className="hidden sm:flex shrink-0 items-center gap-2">
+            {holdRemainingSeconds !== null && holdRemainingSeconds > 0 && (
+              <span
+                data-testid="header-hold-timer"
+                className={`hidden md:inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-[11px] font-semibold tabular-nums whitespace-nowrap ${
+                  holdRemainingSeconds <= 120
+                    ? 'border-amber-400/50 bg-amber-500/15 text-amber-300'
+                    : 'border-emerald-400/35 bg-emerald-500/12 text-emerald-200'
+                }`}
+              >
+                <Clock className="h-3 w-3" aria-hidden="true" />
+                <span>{formatCountdown(holdRemainingSeconds)}</span>
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={onToggleBoxOffice}
+              data-testid="box-office-toggle"
+              aria-pressed={isBoxOfficeOpen}
+              title="Box Office & Revenue Analytics"
+              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                isBoxOfficeOpen
+                  ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                  : 'border-white/12 bg-[#121826] text-slate-300 hover:border-amber-400/40 hover:text-amber-200'
+              }`}
+            >
+              <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Box Office</span>
+            </button>
 
             <button
               type="button"
@@ -238,7 +350,7 @@ export function HeaderBar({
                   ? `Signed in as ${cloudUserEmail} (click to sign out)`
                   : 'Sign in with Google to sync passes to Cloud Firestore'
               }
-              className={`hidden sm:inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+              className={`hidden md:inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
                 cloudUserEmail
                   ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
                   : 'border-white/12 bg-[#121826] text-slate-300 hover:border-cyan-400/40 hover:text-white'
@@ -252,16 +364,24 @@ export function HeaderBar({
               type="button"
               onClick={onOpenMyBookings}
               data-testid="my-bookings-button"
-              className="inline-flex items-center gap-1 sm:gap-1.5 rounded-md border border-cyan-400/35 bg-cyan-500/12 px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-cyan-200 whitespace-nowrap transition-colors hover:bg-cyan-500/22"
+              className="inline-flex items-center gap-1.5 rounded-md border border-cyan-400/35 bg-cyan-500/12 px-2.5 py-1 text-xs font-semibold text-cyan-200 whitespace-nowrap transition-colors hover:bg-cyan-500/22"
             >
-              <Ticket className="h-3 w-3 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
-              <span className="sm:hidden">
-                Passes{bookingsCount > 0 ? ` (${bookingsCount})` : ''}
-              </span>
-              <span className="hidden sm:inline">
-                My Bookings{bookingsCount > 0 ? ` (${bookingsCount})` : ''}
-              </span>
+              <Ticket className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>My Bookings{bookingsCount > 0 ? ` (${bookingsCount})` : ''}</span>
             </button>
+
+            {walletBalance > 0 && (
+              <button
+                type="button"
+                onClick={onOpenMyBookings}
+                data-testid="header-wallet-pill"
+                title="CineVerse Cash Wallet Balance"
+                className="hidden lg:inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-300 whitespace-nowrap transition-colors hover:bg-emerald-500/25"
+              >
+                <Wallet className="h-3 w-3" aria-hidden="true" />
+                <span>₹{Math.round(walletBalance).toLocaleString('en-IN')}</span>
+              </button>
+            )}
           </div>
         </nav>
       </div>

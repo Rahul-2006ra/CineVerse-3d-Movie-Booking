@@ -5,28 +5,48 @@ import {
   SHOWTIMES,
   VENUES,
   generateRollingShowDates,
+  getFirstAvailableShowtime,
   getLocalDateKey,
   type BookingStepId,
+  type MovieOption,
   type ShowDateOption,
   type ShowtimeOption,
 } from './data/movies';
 import {
   SeatConflictError,
+  acquireSeatHold,
+  cancelBookingAndRefund,
+  claimTicketTransfer,
   loadInitialBookingState,
+  manageTicketTransfer,
+  preparePaymentOrder,
+  publishProgrammedMovie,
   refreshShowtimeFromCloud,
+  releaseSeatHold,
   resetDemoSeatsPersistence,
-  submitBookingTransaction,
+  scanTicketAtGate,
+  syncUserBookingsFromCloud,
+  verifyAndCommitPayment,
+  type PaymentOrderResponse,
+  type SeatHoldSession,
 } from './lib/bookingApi';
+import type { CustomMovieInput, GateScanResult, WalletTransaction } from './utils/operations';
 import {
   signInWithGoogleCloud,
   signOutFromCloud,
   subscribeToFirebaseAuth,
 } from './lib/firebase';
-import type { ReclineMode, ScreenDisplayMode } from './utils/cameraPresets';
+import {
+  findBestAvailableSeats,
+  type ReclineMode,
+  type ScreenDisplayMode,
+} from './utils/cameraPresets';
 import {
   calculateBookingSummary,
+  evaluatePromoCode,
   generateSeats,
   getShowtimeKey,
+  resolveAddonSelections,
   toggleSeatSelection,
   type ConfirmedTicket,
   type GuestDetails,
@@ -40,15 +60,34 @@ import { SeatViewOverlay } from './components/SeatViewOverlay';
 import { PreviewCheckoutView } from './components/PreviewCheckoutView';
 import { TicketPassView } from './components/TicketPassView';
 import { MyBookingsModal } from './components/MyBookingsModal';
+import { TrailerModal } from './components/TrailerModal';
+import { BoxOfficeView } from './components/BoxOfficeView';
+import { AdminResetModal } from './components/AdminResetModal';
+import { CancelRefundModal } from './components/CancelRefundModal';
+import { TransferTicketModal } from './components/TransferTicketModal';
 
 export default function App() {
   const [showDates, setShowDates] = useState<ShowDateOption[]>(() =>
     generateRollingShowDates(new Date()),
   );
-  const [selectedVenueId, setSelectedVenueId] = useState<string>(VENUES[1].id); // PVR Luxe Lounge
+  const initialSchedule = useMemo(() => {
+    const today = showDates[0];
+    const openToday = today ? getFirstAvailableShowtime(today.id) : null;
+    if (openToday && today) {
+      return { dateId: today.id, showtime: openToday };
+    }
+    const tomorrow = showDates[1] ?? showDates[0];
+    return { dateId: tomorrow.id, showtime: SHOWTIMES[0] };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const [selectedCityId, setSelectedCityId] = useState<string>('bengaluru');
+  const [selectedVenueId, setSelectedVenueId] = useState<string>('pvr-luxe'); // PVR Luxe Lounge (Bengaluru)
   const [selectedMovieId, setSelectedMovieId] = useState<string>(MOVIES[0].id);
-  const [selectedDateId, setSelectedDateId] = useState<string>(() => showDates[0].id);
-  const [selectedShowtime, setSelectedShowtime] = useState<ShowtimeOption>(SHOWTIMES[2]); // 06:30 PM
+  const [selectedDateId, setSelectedDateId] = useState<string>(initialSchedule.dateId);
+  const [selectedShowtime, setSelectedShowtime] = useState<ShowtimeOption>(
+    initialSchedule.showtime,
+  );
   const [activeStep, setActiveStep] = useState<BookingStepId>('seat'); // Default active step: 2. Seat
 
   const [selectedSeatIds, setSelectedSeatIds] = useState<string[]>([]);
@@ -60,13 +99,32 @@ export default function App() {
   const [povVersion, setPovVersion] = useState(0);
 
   const [addonQuantities, setAddonQuantities] = useState<Record<string, number>>({});
+  const [promoCode, setPromoCode] = useState<string>('');
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [seatHold, setSeatHold] = useState<SeatHoldSession | null>(null);
+  const [holdRemainingSeconds, setHoldRemainingSeconds] = useState<number | null>(null);
+
   const [bookedExtraByShowtime, setBookedExtraByShowtime] = useState<Record<string, string[]>>({});
   const [bookingsHistory, setBookingsHistory] = useState<ConfirmedTicket[]>([]);
+  const [walletBalance, setWalletBalance] = useState<number>(0);
+  const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
+  const [customMovies, setCustomMovies] = useState<MovieOption[]>([]);
   const [confirmedTicket, setConfirmedTicket] = useState<ConfirmedTicket | null>(null);
+  const [cancelTargetTicket, setCancelTargetTicket] = useState<ConfirmedTicket | null>(null);
+  const [transferTargetTicket, setTransferTargetTicket] = useState<ConfirmedTicket | null>(null);
   const [isSubmittingBooking, setIsSubmittingBooking] = useState(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [isMyBookingsOpen, setIsMyBookingsOpen] = useState(false);
+  const [isBoxOfficeOpen, setIsBoxOfficeOpen] = useState(false);
+  const [isAdminResetOpen, setIsAdminResetOpen] = useState(false);
+  const [trailerMovie, setTrailerMovie] = useState<MovieOption | null>(null);
   const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [paymentMode, setPaymentMode] = useState<'live' | 'sandbox'>('sandbox');
+  const [paymentProviderLabel, setPaymentProviderLabel] = useState<string>(
+    'Simulated Live Payment (Sandbox Mode)',
+  );
+
+  const allMovies = useMemo(() => [...customMovies, ...MOVIES], [customMovies]);
 
   // Subscribe to Firebase Auth for optional Google Cloud Sync
   useEffect(() => {
@@ -83,14 +141,63 @@ export default function App() {
       if (!active) return;
       setBookedExtraByShowtime(state.bookedByShowtime);
       setBookingsHistory(state.bookings);
-      if (state.bookings.length > 0 && !confirmedTicket) {
-        setConfirmedTicket(state.bookings[0]);
+      setWalletBalance(state.walletBalance);
+      setWalletTransactions(state.walletTransactions);
+      setCustomMovies(state.customMovies);
+      if (state.bookings.length > 0) {
+        setConfirmedTicket((prev) => prev ?? state.bookings[0]);
       }
+      if (state.paymentMode) setPaymentMode(state.paymentMode);
+      if (state.paymentProviderLabel) setPaymentProviderLabel(state.paymentProviderLabel);
     });
     return () => {
       active = false;
     };
   }, []);
+
+  // Rehydrate user passes from Cloud Firestore when signed in with a verified Google account
+  useEffect(() => {
+    if (!cloudUser || !cloudUser.emailVerified) return;
+    let active = true;
+    syncUserBookingsFromCloud(cloudUser.uid, {
+      bookedByShowtime: bookedExtraByShowtime,
+      bookings: bookingsHistory,
+      walletBalance,
+      walletTransactions,
+      customMovies,
+    })
+      .then((cloudState) => {
+        if (!active || cloudState.bookings.length === 0) return;
+        setBookedExtraByShowtime((prev) => {
+          const next = { ...prev };
+          for (const [k, ids] of Object.entries(cloudState.bookedByShowtime)) {
+            next[k] = Array.from(new Set([...(next[k] ?? []), ...ids]));
+          }
+          return next;
+        });
+        setBookingsHistory((prev) => {
+          const byCode = new Map(prev.map((t) => [t.bookingCode, t]));
+          for (const cloudTicket of cloudState.bookings) {
+            const existing = byCode.get(cloudTicket.bookingCode);
+            if (!existing) {
+              byCode.set(cloudTicket.bookingCode, cloudTicket);
+            } else if (!existing.syncedToCloud) {
+              byCode.set(cloudTicket.bookingCode, { ...existing, syncedToCloud: true });
+            }
+          }
+          return Array.from(byCode.values()).sort(
+            (a, b) => new Date(b.issuedAt).getTime() - new Date(a.issuedAt).getTime(),
+          );
+        });
+        setConfirmedTicket((prev) => prev ?? cloudState.bookings[0]);
+      })
+      .catch(() => {
+        // Keep local/server bookings if cloud query is temporarily unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, [cloudUser?.uid, cloudUser?.emailVerified]);
 
   // Automatically shift the rolling 15-day window forward when the local calendar day changes
   useEffect(() => {
@@ -122,8 +229,8 @@ export default function App() {
     [selectedVenueId],
   );
   const selectedMovie = useMemo(
-    () => MOVIES.find((m) => m.id === selectedMovieId) ?? MOVIES[0],
-    [selectedMovieId],
+    () => allMovies.find((m) => m.id === selectedMovieId) ?? allMovies[0],
+    [allMovies, selectedMovieId],
   );
   const selectedDate = useMemo(
     () => showDates.find((d) => d.id === selectedDateId) ?? showDates[0],
@@ -182,9 +289,91 @@ export default function App() {
   );
 
   const checkoutSummary = useMemo(
-    () => calculateBookingSummary(selectedSeats, addonQuantities),
-    [selectedSeats, addonQuantities],
+    () => calculateBookingSummary(selectedSeats, addonQuantities, promoCode),
+    [selectedSeats, addonQuantities, promoCode],
   );
+
+  // Manage automatic 10-minute seat hold lock when entering Checkout (Step 4)
+  useEffect(() => {
+    if (activeStep !== 'preview' || selectedSeats.length === 0) return;
+
+    const currentSeatIdsKey = selectedSeats.map((s) => s.id).sort().join(',');
+    const holdMatches =
+      seatHold &&
+      seatHold.showtimeKey === showtimeKey &&
+      [...seatHold.seatIds].sort().join(',') === currentSeatIdsKey &&
+      seatHold.expiresAt > Date.now();
+
+    if (holdMatches) return;
+
+    let cancelled = false;
+    acquireSeatHold({
+      venueId: selectedVenueId,
+      movieId: selectedMovieId,
+      dateId: selectedDateId,
+      showtime: selectedShowtime,
+      seatIds: selectedSeats.map((s) => s.id),
+      holdId: seatHold?.holdId ?? null,
+    })
+      .then((session) => {
+        if (!cancelled) {
+          setSeatHold(session);
+          setHoldRemainingSeconds(Math.max(0, Math.ceil((session.expiresAt - Date.now()) / 1000)));
+        }
+      })
+      .catch((err) => {
+        if (!cancelled && err instanceof SeatConflictError) {
+          setBookingError(err.message);
+          setSelectedSeatIds((prev) =>
+            prev.filter((id) => !err.conflictedSeats.includes(id)),
+          );
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeStep,
+    selectedVenueId,
+    selectedMovieId,
+    selectedDateId,
+    selectedShowtime,
+    showtimeKey,
+    selectedSeats,
+    seatHold,
+  ]);
+
+  // Countdown tick for active 10-minute seat hold; auto-releases on expiry
+  useEffect(() => {
+    if (!seatHold) {
+      setHoldRemainingSeconds(null);
+      return;
+    }
+
+    const updateTimer = () => {
+      const remaining = Math.ceil((seatHold.expiresAt - Date.now()) / 1000);
+      if (remaining <= 0) {
+        const expiredHoldId = seatHold.holdId;
+        setSeatHold(null);
+        setHoldRemainingSeconds(null);
+        releaseSeatHold(expiredHoldId);
+        if (activeStep === 'preview') {
+          setBookingError(
+            'Your 10-minute seat hold expired and seats were released. Please reselect to continue.',
+          );
+          setSelectedSeatIds([]);
+          setActiveStep('seat');
+        }
+      } else {
+        setHoldRemainingSeconds(remaining);
+      }
+    };
+
+    updateTimer();
+    const timer = window.setInterval(updateTimer, 1000);
+    return () => window.clearInterval(timer);
+  }, [seatHold, activeStep]);
 
   const samplePovSeats = useMemo(() => {
     const ids = ['B9', 'G9', 'L10'];
@@ -225,9 +414,73 @@ export default function App() {
     });
   }, []);
 
+  const clearActiveHold = useCallback(() => {
+    if (seatHold) {
+      releaseSeatHold(seatHold.holdId);
+      setSeatHold(null);
+      setHoldRemainingSeconds(null);
+    }
+  }, [seatHold]);
+
+  const handleApplyPromoCode = useCallback(
+    (rawCode: string) => {
+      const trimmed = rawCode.trim().toUpperCase();
+      if (!trimmed) {
+        setPromoCode('');
+        setPromoError(null);
+        return;
+      }
+      const ticketSubtotal = selectedSeats.reduce((sum, s) => sum + s.price, 0);
+      const addonsSubtotal = resolveAddonSelections(addonQuantities).reduce(
+        (sum, a) => sum + a.lineTotal,
+        0,
+      );
+      const check = evaluatePromoCode(trimmed, ticketSubtotal, addonsSubtotal);
+      if (check.error) {
+        setPromoCode('');
+        setPromoError(check.error);
+      } else {
+        setPromoCode(check.code ?? '');
+        setPromoError(null);
+      }
+    },
+    [selectedSeats, addonQuantities],
+  );
+
+  const handleRecommendBestSeats = useCallback(
+    (groupSize: 2 | 3 | 4) => {
+      const best = findBestAvailableSeats(seats, groupSize);
+      if (best.length === 0) {
+        setBookingError(`No ${groupSize} contiguous seats remain open in this showtime.`);
+        return;
+      }
+      setBookingError(null);
+      setLimitWarning(false);
+      setSelectedSeatIds(best.map((s) => s.id));
+      setPovSeatId(best[Math.floor(best.length / 2)].id);
+    },
+    [seats],
+  );
+
+  const handleSelectCity = (cityId: string) => {
+    if (cityId === selectedCityId) return;
+    setSelectedCityId(cityId);
+    const cityVenues = VENUES.filter((v) => v.cityId === cityId);
+    const preferred =
+      cityVenues.find((v) => v.tierBadge === 'Premium Recliner') ?? cityVenues[0];
+    if (preferred) {
+      handleSelectVenue(preferred.id);
+    }
+  };
+
   // Switching venue updates all seat tiers & ₹ prices instantaneously while keeping valid selected seats
   const handleSelectVenue = (venueId: string) => {
     if (venueId === selectedVenueId) return;
+    clearActiveHold();
+    const matchedVenue = VENUES.find((v) => v.id === venueId);
+    if (matchedVenue && matchedVenue.cityId !== selectedCityId) {
+      setSelectedCityId(matchedVenue.cityId);
+    }
     setSelectedVenueId(venueId);
     setBookingError(null);
     const nextKey = getShowtimeKey(venueId, selectedMovieId, selectedDateId, selectedShowtime);
@@ -239,6 +492,7 @@ export default function App() {
 
   const handleSelectMovie = (movieId: string) => {
     if (movieId === selectedMovieId) return;
+    clearActiveHold();
     setSelectedMovieId(movieId);
     setSelectedSeatIds([]);
     setLimitWarning(false);
@@ -247,7 +501,16 @@ export default function App() {
 
   const handleSelectDate = (dateId: string) => {
     if (dateId === selectedDateId) return;
+    clearActiveHold();
     setSelectedDateId(dateId);
+    const firstAvailable = getFirstAvailableShowtime(dateId);
+    if (dateId === showDates[0]?.id && firstAvailable) {
+      const stillOpen = SHOWTIMES.find((s) => s === selectedShowtime);
+      const firstOpenIndex = SHOWTIMES.indexOf(firstAvailable);
+      if (stillOpen && SHOWTIMES.indexOf(stillOpen) < firstOpenIndex) {
+        setSelectedShowtime(firstAvailable);
+      }
+    }
     setSelectedSeatIds([]);
     setLimitWarning(false);
     setBookingError(null);
@@ -255,6 +518,7 @@ export default function App() {
 
   const handleSelectShowtime = (showtime: ShowtimeOption) => {
     if (showtime === selectedShowtime) return;
+    clearActiveHold();
     setSelectedShowtime(showtime);
     setSelectedSeatIds([]);
     setLimitWarning(false);
@@ -262,6 +526,7 @@ export default function App() {
   };
 
   const openSeatPovForSeat = useCallback((seat: SeatData) => {
+    setIsBoxOfficeOpen(false);
     setPovSeatId(seat.id);
     setReclineMode(seat.tier === 'recliner' ? 'lounge' : 'upright');
     setPovVersion((v) => v + 1);
@@ -269,6 +534,7 @@ export default function App() {
   }, []);
 
   const handleContinueToSeatView = () => {
+    setIsBoxOfficeOpen(false);
     const targetSeat =
       selectedSeats.length > 0
         ? selectedSeats[selectedSeats.length - 1]
@@ -281,6 +547,7 @@ export default function App() {
   };
 
   const handleSelectStep = (step: BookingStepId) => {
+    setIsBoxOfficeOpen(false);
     if (step === 'view') {
       handleContinueToSeatView();
       return;
@@ -288,43 +555,97 @@ export default function App() {
     setActiveStep(step);
   };
 
-  const handleConfirmBooking = async (
+  const handleCreatePaymentOrder = async (
     guest: GuestDetails,
     paymentMethod: string,
     paymentDetailsLabel: string,
-  ) => {
-    if (selectedSeats.length === 0) return;
+    walletOptions?: { useWallet: boolean; walletAmountRequested?: number },
+  ): Promise<{ order: PaymentOrderResponse; cloudExtra: string[] } | null> => {
+    if (selectedSeats.length === 0) return null;
 
     setIsSubmittingBooking(true);
     setBookingError(null);
 
     try {
-      const result = await submitBookingTransaction(
-        {
-          venueId: selectedVenueId,
-          venueName: selectedVenue.name,
-          hallName: selectedVenue.hallName,
-          movieId: selectedMovieId,
-          movieTitle: selectedMovie.title,
-          dateId: selectedDateId,
-          dateLabel: selectedDate.label,
-          showtime: selectedShowtime,
-          seatIds: selectedSeats.map((s) => s.id),
-          reclineMode,
-          addonQuantities,
-          guest,
-          paymentMethod,
-          paymentDetailsLabel,
-        },
-        bookedExtraByShowtime,
-        cloudUser,
+      const prepared = await preparePaymentOrder({
+        venueId: selectedVenueId,
+        venueName: selectedVenue.name,
+        cityName: selectedVenue.cityName,
+        audiNumber: selectedVenue.audiNumber,
+        hallName: selectedVenue.hallName,
+        movieId: selectedMovieId,
+        movieTitle: selectedMovie.title,
+        dateId: selectedDateId,
+        dateLabel: selectedDate.label,
+        showtime: selectedShowtime,
+        seatIds: selectedSeats.map((s) => s.id),
+        reclineMode,
+        addonQuantities,
+        promoCode: checkoutSummary.promoCode || null,
+        useWallet: walletOptions?.useWallet ?? false,
+        walletAmountRequested: walletOptions?.walletAmountRequested,
+        holdId: seatHold?.holdId ?? null,
+        guest,
+        paymentMethod,
+        paymentDetailsLabel,
+      });
+      setPaymentMode(prepared.order.mode);
+      setPaymentProviderLabel(prepared.order.displayName);
+      return prepared;
+    } catch (err) {
+      if (err instanceof SeatConflictError) {
+        setBookingError(err.message);
+        const latest = await loadInitialBookingState();
+        setBookedExtraByShowtime(latest.bookedByShowtime);
+        setSelectedSeatIds((prev) =>
+          prev.filter((id) => !err.conflictedSeats.includes(id)),
+        );
+      } else {
+        setBookingError(
+          err instanceof Error ? err.message : 'Unable to create payment order right now.',
+        );
+      }
+      return null;
+    } finally {
+      setIsSubmittingBooking(false);
+    }
+  };
+
+  const handleVerifyPaymentOrder = async (
+    order: PaymentOrderResponse,
+    cloudExtra: string[],
+  ) => {
+    if (!order.sandboxPaymentId || !order.sandboxSignature) {
+      setBookingError(
+        `Complete authorization via ${order.displayName} before verifying your booking.`,
       );
+      return;
+    }
+
+    setIsSubmittingBooking(true);
+    setBookingError(null);
+
+    try {
+      const result = await verifyAndCommitPayment({
+        order,
+        paymentId: order.sandboxPaymentId,
+        signature: order.sandboxSignature,
+        cloudExtra,
+        firebaseUser: cloudUser,
+        currentCustomMovies: customMovies,
+      });
 
       setBookedExtraByShowtime(result.bookedByShowtime);
       setBookingsHistory(result.bookings);
+      setWalletBalance(result.walletBalance);
+      setWalletTransactions(result.walletTransactions);
       setConfirmedTicket(result.ticket);
       setSelectedSeatIds([]);
       setAddonQuantities({});
+      setPromoCode('');
+      setPromoError(null);
+      setSeatHold(null);
+      setHoldRemainingSeconds(null);
       setLimitWarning(false);
       setActiveStep('ticket');
     } catch (err) {
@@ -337,7 +658,7 @@ export default function App() {
         );
       } else {
         setBookingError(
-          err instanceof Error ? err.message : 'Unable to confirm booking right now.',
+          err instanceof Error ? err.message : 'Unable to verify payment right now.',
         );
       }
     } finally {
@@ -345,13 +666,80 @@ export default function App() {
     }
   };
 
-  const handleResetDemoSeats = async () => {
-    const emptyState = await resetDemoSeatsPersistence();
+  const handleConfirmCancelRefund = async (
+    bookingCode: string,
+    refundMethod: 'wallet' | 'original',
+  ) => {
+    const result = await cancelBookingAndRefund({
+      bookingCode,
+      refundMethod,
+      firebaseUser: cloudUser,
+      currentCustomMovies: customMovies,
+    });
+    setBookedExtraByShowtime(result.bookedByShowtime);
+    setBookingsHistory(result.bookings);
+    setWalletBalance(result.walletBalance);
+    setWalletTransactions(result.walletTransactions);
+    setConfirmedTicket((prev) =>
+      prev?.bookingCode === result.ticket.bookingCode ? result.ticket : prev,
+    );
+  };
+
+  const handleManageTransfer = async (bookingCode: string, action: 'create' | 'revoke') => {
+    const result = await manageTicketTransfer({ bookingCode, action });
+    setBookingsHistory(result.bookings);
+    setConfirmedTicket((prev) =>
+      prev?.bookingCode === result.ticket.bookingCode ? result.ticket : prev,
+    );
+    setTransferTargetTicket((prev) =>
+      prev?.bookingCode === result.ticket.bookingCode ? result.ticket : prev,
+    );
+  };
+
+  const handleClaimTransfer = async (transferCode: string, recipient: GuestDetails) => {
+    const result = await claimTicketTransfer({ transferCode, recipient });
+    setBookingsHistory(result.bookings);
+    setConfirmedTicket((prev) =>
+      prev?.bookingCode === result.ticket.bookingCode ? result.ticket : prev,
+    );
+    setTransferTargetTicket((prev) =>
+      prev?.bookingCode === result.ticket.bookingCode ? result.ticket : prev,
+    );
+  };
+
+  const handleGateScan = async (bookingCode: string): Promise<GateScanResult> => {
+    const result = await scanTicketAtGate(bookingCode);
+    setBookingsHistory(result.bookings);
+    if (result.status === 'VALID_ENTRY' || result.status === 'ALREADY_SCANNED') {
+      setConfirmedTicket((prev) =>
+        prev?.bookingCode === result.ticket.bookingCode ? result.ticket : prev,
+      );
+    }
+    return result;
+  };
+
+  const handlePublishMovie = async (input: CustomMovieInput): Promise<MovieOption> => {
+    const result = await publishProgrammedMovie(input);
+    setCustomMovies(result.customMovies);
+    return result.movie;
+  };
+
+  const handleResetDemoSeats = async (confirmText: string = 'RESET') => {
+    const emptyState = await resetDemoSeatsPersistence(confirmText);
+    clearActiveHold();
     setBookedExtraByShowtime(emptyState.bookedByShowtime);
     setBookingsHistory(emptyState.bookings);
+    setWalletBalance(0);
+    setWalletTransactions([]);
+    setCustomMovies([]);
     setConfirmedTicket(null);
+    setCancelTargetTicket(null);
+    setTransferTargetTicket(null);
+    setSelectedMovieId(MOVIES[0].id);
     setSelectedSeatIds([]);
     setAddonQuantities({});
+    setPromoCode('');
+    setPromoError(null);
     setLimitWarning(false);
     setBookingError(null);
   };
@@ -369,10 +757,14 @@ export default function App() {
   };
 
   const handleBookAnother = () => {
+    clearActiveHold();
     setSelectedSeatIds([]);
     setAddonQuantities({});
+    setPromoCode('');
+    setPromoError(null);
     setLimitWarning(false);
     setBookingError(null);
+    setIsBoxOfficeOpen(false);
     setActiveStep('seat');
   };
 
@@ -380,41 +772,68 @@ export default function App() {
     document.body.dataset.step = activeStep;
   }, [activeStep]);
 
-  const show3DScene = activeStep === 'seat' || activeStep === 'view';
+  const show3DScene = !isBoxOfficeOpen && (activeStep === 'seat' || activeStep === 'view');
 
   return (
     <div className="flex min-h-screen w-full flex-col bg-[#080b12] text-slate-100 lg:h-screen lg:overflow-hidden">
       <HeaderBar
+        movies={allMovies}
+        walletBalance={walletBalance}
+        selectedCityId={selectedCityId}
         selectedVenue={selectedVenue}
         selectedMovie={selectedMovie}
         showDates={showDates}
         selectedDateId={selectedDateId}
         selectedShowtime={selectedShowtime}
         activeStep={activeStep}
+        isBoxOfficeOpen={isBoxOfficeOpen}
         hasConfirmedTicket={Boolean(confirmedTicket)}
         bookingsCount={bookingsHistory.length}
         cloudUserEmail={cloudUser?.email ?? null}
+        holdRemainingSeconds={holdRemainingSeconds}
+        onSelectCity={handleSelectCity}
         onSelectVenue={handleSelectVenue}
         onSelectMovie={handleSelectMovie}
         onSelectDate={handleSelectDate}
         onSelectShowtime={handleSelectShowtime}
         onSelectStep={handleSelectStep}
+        onToggleBoxOffice={() => setIsBoxOfficeOpen((open) => !open)}
         onOpenMyBookings={() => setIsMyBookingsOpen(true)}
         onToggleCloudSignIn={handleToggleCloudSignIn}
       />
 
-      {activeStep === 'time' && (
+      {isBoxOfficeOpen && (
+        <BoxOfficeView
+          bookings={bookingsHistory}
+          bookedByShowtime={bookedExtraByShowtime}
+          customMovies={customMovies}
+          onScanTicket={handleGateScan}
+          onPublishMovie={handlePublishMovie}
+          onJumpToMovie={(movieId) => {
+            handleSelectMovie(movieId);
+            setIsBoxOfficeOpen(false);
+            setActiveStep('time');
+          }}
+          onClose={() => setIsBoxOfficeOpen(false)}
+        />
+      )}
+
+      {!isBoxOfficeOpen && activeStep === 'time' && (
         <TimeSelectionView
+          movies={allMovies}
+          selectedCityId={selectedCityId}
           selectedVenue={selectedVenue}
           selectedMovie={selectedMovie}
           showDates={showDates}
           selectedDateId={selectedDateId}
           selectedShowtime={selectedShowtime}
           bookedExtraByShowtime={bookedExtraByShowtime}
+          onSelectCity={handleSelectCity}
           onSelectVenue={handleSelectVenue}
           onSelectMovie={handleSelectMovie}
           onSelectDate={handleSelectDate}
           onSelectShowtime={handleSelectShowtime}
+          onOpenTrailer={(movie) => setTrailerMovie(movie)}
           onContinueToSeats={() => setActiveStep('seat')}
         />
       )}
@@ -476,10 +895,12 @@ export default function App() {
               onToggleSeat={handleToggleSeat}
               onHoverSeatIdChange={setHoveredSeatId}
               onClearSeats={() => {
+                clearActiveHold();
                 setSelectedSeatIds([]);
                 setLimitWarning(false);
               }}
               onOpenSeatPov={openSeatPovForSeat}
+              onRecommendBestSeats={handleRecommendBestSeats}
               onContinueToSeatView={handleContinueToSeatView}
               onContinueToPreview={() => setActiveStep('preview')}
             />
@@ -487,7 +908,7 @@ export default function App() {
         </main>
       )}
 
-      {activeStep === 'preview' && (
+      {!isBoxOfficeOpen && activeStep === 'preview' && (
         <PreviewCheckoutView
           venue={selectedVenue}
           movie={selectedMovie}
@@ -496,23 +917,33 @@ export default function App() {
           selectedSeats={selectedSeats}
           reclineMode={reclineMode}
           addonQuantities={addonQuantities}
+          promoCode={promoCode}
+          promoError={promoError}
+          holdRemainingSeconds={holdRemainingSeconds}
           summary={checkoutSummary}
+          walletBalance={walletBalance}
+          paymentProviderLabel={paymentProviderLabel}
+          paymentMode={paymentMode}
           isSubmitting={isSubmittingBooking}
           bookingError={bookingError}
           onChangeAddonQty={handleChangeAddonQty}
+          onApplyPromoCode={handleApplyPromoCode}
           onRemoveSeat={handleToggleSeat}
           onPreviewSeatView={handleContinueToSeatView}
           onBackToSeats={() => setActiveStep('seat')}
-          onConfirmBooking={handleConfirmBooking}
+          onCreatePaymentOrder={handleCreatePaymentOrder}
+          onVerifyPaymentOrder={handleVerifyPaymentOrder}
         />
       )}
 
-      {activeStep === 'ticket' && (
+      {!isBoxOfficeOpen && activeStep === 'ticket' && (
         <TicketPassView
           ticket={confirmedTicket}
           onGoToPreview={() => setActiveStep('preview')}
           onBackTo3DHall={() => setActiveStep('seat')}
           onBookAnother={handleBookAnother}
+          onOpenCancelModal={(ticket) => setCancelTargetTicket(ticket)}
+          onOpenTransferModal={(ticket) => setTransferTargetTicket(ticket)}
         />
       )}
 
@@ -521,23 +952,59 @@ export default function App() {
         <span>CineVerse 3D · Indian Multiplex Booking</span>
         <button
           type="button"
-          onClick={handleResetDemoSeats}
-          className="text-slate-400 underline decoration-slate-600 underline-offset-2 transition-colors hover:text-rose-300"
+          data-testid="footer-admin-reset-btn"
+          onClick={() => setIsAdminResetOpen(true)}
+          className="text-slate-500 underline decoration-slate-700 underline-offset-2 transition-colors hover:text-rose-300"
         >
-          Reset Demo Seats
+          Admin Reset
         </button>
       </footer>
 
       <MyBookingsModal
         isOpen={isMyBookingsOpen}
         bookings={bookingsHistory}
+        walletBalance={walletBalance}
+        walletTransactions={walletTransactions}
         cloudUserEmail={cloudUser?.email ?? null}
         onClose={() => setIsMyBookingsOpen(false)}
         onOpenTicket={(ticket) => {
+          setIsBoxOfficeOpen(false);
           setConfirmedTicket(ticket);
           setActiveStep('ticket');
         }}
-        onResetDemoSeats={handleResetDemoSeats}
+        onOpenCancelModal={(ticket) => setCancelTargetTicket(ticket)}
+        onOpenTransferModal={(ticket) => setTransferTargetTicket(ticket)}
+        onClaimTransfer={handleClaimTransfer}
+        onOpenAdminReset={() => setIsAdminResetOpen(true)}
+      />
+
+      <CancelRefundModal
+        ticket={cancelTargetTicket}
+        onClose={() => setCancelTargetTicket(null)}
+        onConfirmCancel={handleConfirmCancelRefund}
+      />
+
+      <TransferTicketModal
+        ticket={transferTargetTicket}
+        onClose={() => setTransferTargetTicket(null)}
+        onManageTransfer={handleManageTransfer}
+        onClaimTransfer={handleClaimTransfer}
+      />
+
+      <TrailerModal
+        movie={trailerMovie}
+        onClose={() => setTrailerMovie(null)}
+        onSelectAndBook={(movieId) => {
+          handleSelectMovie(movieId);
+          setIsBoxOfficeOpen(false);
+          setActiveStep('seat');
+        }}
+      />
+
+      <AdminResetModal
+        isOpen={isAdminResetOpen}
+        onClose={() => setIsAdminResetOpen(false)}
+        onConfirmReset={handleResetDemoSeats}
       />
     </div>
   );

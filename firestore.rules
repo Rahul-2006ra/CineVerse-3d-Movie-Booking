@@ -27,10 +27,8 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerifiedUser() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        request.auth.token.email == 'rahulrkudlur@gmail.com'
-      );
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
     function isValidShowtimeOccupancy(data) {
@@ -99,6 +97,7 @@ service cloud.firestore {
       allow create: if isVerifiedUser() &&
         isValidId(showtimeId) &&
         isValidShowtimeOccupancy(incoming()) &&
+        incoming().bookedSeatIds.size() >= 1 &&
         incoming().bookedSeatIds.size() <= 8;
       allow update: if isVerifiedUser() &&
         isValidId(showtimeId) &&
@@ -112,7 +111,8 @@ service cloud.firestore {
             incoming().movieId == existing().movieId &&
             incoming().dateId == existing().dateId &&
             incoming().showtime == existing().showtime &&
-            incoming().bookedSeatIds.size() >= existing().bookedSeatIds.size() &&
+            incoming().bookedSeatIds.size() > existing().bookedSeatIds.size() &&
+            incoming().bookedSeatIds.size() <= existing().bookedSeatIds.size() + 8 &&
             incoming().bookedSeatIds.size() <= 204 &&
             incoming().bookedSeatIds.hasAll(existing().bookedSeatIds)
           )

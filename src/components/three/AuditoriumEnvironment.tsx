@@ -23,6 +23,7 @@ export function AuditoriumEnvironment({
 }: AuditoriumEnvironmentProps) {
   const { gl, scene, invalidate } = useThree();
   const spillLightRef = useRef<THREE.PointLight | null>(null);
+  const beamMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const animTimeRef = useRef(1.6);
   const frameAccumRef = useRef(0);
 
@@ -59,6 +60,7 @@ export function AuditoriumEnvironment({
     const doorFrameGeo = new THREE.BoxGeometry(0.18, 2.7, 1.45);
     const exitSignGeo = new THREE.BoxGeometry(0.12, 0.24, 0.72);
     const baffleGeo = new THREE.BoxGeometry(19.0, 0.32, 0.22);
+    const beamGeo = new THREE.ConeGeometry(7.2, 27.2, 28, 1, true);
 
     return {
       screenGeo,
@@ -75,6 +77,7 @@ export function AuditoriumEnvironment({
       doorFrameGeo,
       exitSignGeo,
       baffleGeo,
+      beamGeo,
     };
   }, []);
 
@@ -199,6 +202,9 @@ export function AuditoriumEnvironment({
       if (spillLightRef.current) {
         spillLightRef.current.intensity = 22;
       }
+      if (beamMatRef.current) {
+        beamMatRef.current.opacity = 0.042;
+      }
       return;
     }
 
@@ -208,6 +214,9 @@ export function AuditoriumEnvironment({
 
     if (spillLightRef.current) {
       spillLightRef.current.intensity = 20 + Math.sin(animTimeRef.current * 2.1) * 4.5;
+    }
+    if (beamMatRef.current) {
+      beamMatRef.current.opacity = 0.036 + Math.sin(animTimeRef.current * 1.8) * 0.012;
     }
 
     // Pace 2D canvas redraw to ~30 FPS so GPU upload overhead stays minimal at 60 FPS
@@ -483,6 +492,24 @@ export function AuditoriumEnvironment({
           emissiveIntensity={0.45}
           roughness={0.18}
           metalness={0.65}
+        />
+      </mesh>
+
+      {/* Subtle Volumetric Projection Beam from Booth to Curved Screen */}
+      <mesh
+        geometry={geometries.beamGeo}
+        position={[0, 6.72, 1.35]}
+        rotation={[-Math.PI / 2 - 0.068, 0, 0]}
+        renderOrder={2}
+      >
+        <meshBasicMaterial
+          ref={beamMatRef}
+          color={movie.secondaryHex}
+          transparent
+          opacity={0.042}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          side={THREE.DoubleSide}
         />
       </mesh>
     </group>

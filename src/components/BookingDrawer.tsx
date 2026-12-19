@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { ArrowRight, X, Trash2, Armchair, Eye } from 'lucide-react';
+import { ArrowRight, X, Trash2, Armchair, Eye, Sparkles } from 'lucide-react';
 import type { VenueOption } from '../data/movies';
 import {
   AUDITORIUM_ROWS,
@@ -22,6 +22,7 @@ interface BookingDrawerProps {
   onHoverSeatIdChange: (seatId: string | null) => void;
   onClearSeats: () => void;
   onOpenSeatPov: (seat: SeatData) => void;
+  onRecommendBestSeats: (groupSize: 2 | 3 | 4) => void;
   onContinueToSeatView: () => void;
   onContinueToPreview?: () => void;
 }
@@ -39,6 +40,7 @@ export function BookingDrawer({
   onHoverSeatIdChange,
   onClearSeats,
   onOpenSeatPov,
+  onRecommendBestSeats,
   onContinueToSeatView,
   onContinueToPreview,
 }: BookingDrawerProps) {
@@ -102,6 +104,27 @@ export function BookingDrawer({
 
       {/* Scrollable Mini-Map & Selected Seats */}
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3.5">
+        {/* Smart Best Available Seats Recommender */}
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-cyan-400/20 bg-cyan-500/[0.06] px-3 py-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-200 whitespace-nowrap">
+            <Sparkles className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+            <span>Best Available Seats:</span>
+          </div>
+          <div className="flex items-center gap-1">
+            {([2, 3, 4] as const).map((count) => (
+              <button
+                key={count}
+                type="button"
+                data-testid={`best-seats-${count}`}
+                onClick={() => onRecommendBestSeats(count)}
+                className="rounded-md border border-cyan-400/35 bg-[#0d1526] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-cyan-200 transition-colors hover:bg-cyan-500 hover:text-slate-950"
+              >
+                {count}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* 2D Mini Seat-Map (Two-way synced with 3D InstancedMesh) */}
         <div className="rounded-xl border border-white/10 bg-[#090d16] p-3">
           {/* Screen Arc Indicator */}

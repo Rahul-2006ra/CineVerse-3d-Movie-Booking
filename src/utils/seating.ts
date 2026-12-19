@@ -40,10 +40,38 @@ export interface BookingSummary {
   count: number;
   ticketSubtotal: number;
   addonsSubtotal: number;
+  promoCode: string | null;
+  promoDiscount: number;
   convenienceFee: number;
   gstAmount: number;
   total: number;
 }
+
+export interface PromoCodeRule {
+  code: string;
+  title: string;
+  description: string;
+  discountInr: number;
+  minOrderInr?: number;
+  requiresAddons?: boolean;
+}
+
+export const PROMO_CODES: PromoCodeRule[] = [
+  {
+    code: 'WELCOME100',
+    title: '₹100 Off',
+    description: 'Flat ₹100 off on orders of ₹700 or more',
+    discountInr: 100,
+    minOrderInr: 700,
+  },
+  {
+    code: 'POPCORN50',
+    title: '₹50 Off F&B',
+    description: 'Flat ₹50 off when you add snacks or beverages',
+    discountInr: 50,
+    requiresAddons: true,
+  },
+];
 
 export interface GuestDetails {
   fullName: string;
@@ -62,6 +90,8 @@ export interface ConfirmedTicket {
   showtimeKey: string;
   venueId: string;
   venueName: string;
+  cityName?: string;
+  audiNumber?: string;
   movieId: string;
   movieTitle: string;
   hallName: string;
@@ -71,12 +101,31 @@ export interface ConfirmedTicket {
   seats: SeatData[];
   reclineMode: ReclineMode;
   addons: AddonSelection[];
+  pickupCode?: string;
   summary: BookingSummary;
   guest: GuestDetails;
   paymentMethod: string;
   paymentDetailsLabel?: string;
+  paymentOrderId?: string;
+  paymentId?: string;
+  paymentProvider?: string;
+  paymentMode?: 'live' | 'sandbox' | 'local';
   issuedAt: string;
   syncedToCloud?: boolean;
+  // Day 3: Consumer Retention & Gate Operations
+  status?: 'confirmed' | 'cancelled';
+  checkedInAt?: string;
+  cancelledAt?: string;
+  refundMethod?: 'wallet' | 'original';
+  refundAmount?: number;
+  refundStatus?: 'credited_to_wallet' | 'refund_initiated';
+  walletAmountUsed?: number;
+  cashbackEarned?: number;
+  transferCode?: string | null;
+  transferStatus?: 'none' | 'pending' | 'claimed' | 'revoked';
+  transferCreatedAt?: string;
+  transferredFrom?: string;
+  transferredAt?: string;
 }
 
 export const FOOD_ADDONS: FoodAddonOption[] = [
@@ -387,9 +436,56 @@ export function resolveAddonSelections(
   return items;
 }
 
+export function evaluatePromoCode(
+  rawCode: string | null | undefined,
+  ticketSubtotal: number,
+  addonsSubtotal: number,
+): { code: string | null; discount: number; error: string | null } {
+  const normalized = (rawCode ?? '').trim().toUpperCase();
+  if (!normalized) {
+    return { code: null, discount: 0, error: null };
+  }
+  const rule = PROMO_CODES.find((p) => p.code === normalized);
+  if (!rule) {
+    return {
+      code: null,
+      discount: 0,
+      error: `Promo code "${normalized}" is invalid. Try WELCOME100 or POPCORN50.`,
+    };
+  }
+  if (rule.requiresAddons) {
+    if (addonsSubtotal <= 0) {
+      return {
+        code: null,
+        discount: 0,
+        error: 'Add at least one cinema snack or beverage to apply POPCORN50.',
+      };
+    }
+    return {
+      code: rule.code,
+      discount: Math.min(rule.discountInr, addonsSubtotal),
+      error: null,
+    };
+  }
+  const orderSubtotal = ticketSubtotal + addonsSubtotal;
+  if (rule.minOrderInr && orderSubtotal < rule.minOrderInr) {
+    return {
+      code: null,
+      discount: 0,
+      error: `Add ₹${(rule.minOrderInr - orderSubtotal).toLocaleString('en-IN')} more to unlock ${rule.code}.`,
+    };
+  }
+  return {
+    code: rule.code,
+    discount: Math.min(rule.discountInr, orderSubtotal),
+    error: null,
+  };
+}
+
 export function calculateBookingSummary(
   selectedSeats: SeatData[],
   addonQuantities: Record<string, number> = {},
+  promoCodeInput?: string | null,
 ): BookingSummary {
   const count = selectedSeats.length;
   if (count === 0) {
@@ -397,6 +493,8 @@ export function calculateBookingSummary(
       count: 0,
       ticketSubtotal: 0,
       addonsSubtotal: 0,
+      promoCode: null,
+      promoDiscount: 0,
       convenienceFee: 0,
       gstAmount: 0,
       total: 0,
@@ -410,14 +508,20 @@ export function calculateBookingSummary(
   const addonsSubtotal = roundInr(
     addons.reduce((sum, item) => sum + item.lineTotal, 0),
   );
+  const promo = evaluatePromoCode(promoCodeInput, ticketSubtotal, addonsSubtotal);
   const convenienceFee = roundInr(count * CONVENIENCE_FEE_PER_TICKET_INR);
   const gstAmount = roundInr(convenienceFee * GST_RATE_ON_CONVENIENCE_FEE);
-  const total = roundInr(ticketSubtotal + addonsSubtotal + convenienceFee + gstAmount);
+  const total = Math.max(
+    0,
+    roundInr(ticketSubtotal + addonsSubtotal - promo.discount + convenienceFee + gstAmount),
+  );
 
   return {
     count,
     ticketSubtotal,
     addonsSubtotal,
+    promoCode: promo.code,
+    promoDiscount: promo.discount,
     convenienceFee,
     gstAmount,
     total,
@@ -459,4 +563,9 @@ export function generateBookingCode(
   const raw = `${venueId}-${movieId}-${showtime}-${seatIds.join(',')}-${Date.now()}-${Math.random()}`;
   const hash = hashSeed(raw).toString(36).toUpperCase().padStart(6, '0').slice(0, 6);
   return `CV3D-${hash}`;
+}
+
+export function generatePickupCode(bookingCode: string): string {
+  const digits = String(hashSeed(`${bookingCode}-FB`) % 9000 + 1000);
+  return `FB-${digits}`;
 }

@@ -1,8 +1,11 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Check,
+  Clock,
   Coffee,
+  Copy,
   CreditCard,
   Eye,
   Landmark,
@@ -10,15 +13,23 @@ import {
   Lock,
   Minus,
   Plus,
+  QrCode,
   ShieldCheck,
   Smartphone,
+  Sparkles,
+  Tag,
+  Wallet,
   X,
 } from 'lucide-react';
 import type { MovieOption, VenueOption } from '../data/movies';
+import type { PaymentOrderResponse } from '../lib/bookingApi';
 import { RECLINE_CONFIGS, type ReclineMode } from '../utils/cameraPresets';
+import { calculateWalletCashback, computeWalletApplication } from '../utils/operations';
+import { buildQrMatrix } from '../utils/qrMatrix';
 import {
   CONVENIENCE_FEE_PER_TICKET_INR,
   FOOD_ADDONS,
+  PROMO_CODES,
   formatCurrency,
   resolveAddonSelections,
   validateGuestForm,
@@ -28,6 +39,15 @@ import {
   type SeatData,
 } from '../utils/seating';
 
+interface ActivePendingOrder {
+  order: PaymentOrderResponse;
+  cloudExtra: string[];
+  method: PaymentTabId;
+  methodTitle: string;
+  detailsLabel: string;
+  upiAppLabel?: string;
+}
+
 interface PreviewCheckoutViewProps {
   venue: VenueOption;
   movie: MovieOption;
@@ -36,18 +56,37 @@ interface PreviewCheckoutViewProps {
   selectedSeats: SeatData[];
   reclineMode: ReclineMode;
   addonQuantities: Record<string, number>;
+  promoCode: string;
+  promoError: string | null;
+  holdRemainingSeconds: number | null;
   summary: BookingSummary;
+  walletBalance: number;
+  paymentProviderLabel: string;
+  paymentMode: 'live' | 'sandbox';
   isSubmitting: boolean;
   bookingError: string | null;
   onChangeAddonQty: (addonId: string, delta: number) => void;
+  onApplyPromoCode: (code: string) => void;
   onRemoveSeat: (seat: SeatData) => void;
   onPreviewSeatView: () => void;
   onBackToSeats: () => void;
-  onConfirmBooking: (
+  onCreatePaymentOrder: (
     guest: GuestDetails,
     paymentMethod: string,
     paymentDetailsLabel: string,
+    walletOptions?: { useWallet: boolean; walletAmountRequested?: number },
+  ) => Promise<{ order: PaymentOrderResponse; cloudExtra: string[] } | null>;
+  onVerifyPaymentOrder: (
+    order: PaymentOrderResponse,
+    cloudExtra: string[],
   ) => Promise<void>;
+}
+
+function formatHoldClock(seconds: number): string {
+  const clamped = Math.max(0, seconds);
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 type PaymentTabId = 'upi' | 'card' | 'netbanking';
@@ -73,14 +112,33 @@ const PAYMENT_TABS: { id: PaymentTabId; title: string; label: string; icon: type
   },
 ];
 
-const DEMO_UPI_IDS = ['rahul@okaxis', 'aarav@ybl', 'cineverse@paytm'];
+const UPI_APPS = [
+  { id: 'gpay', name: 'Google Pay', short: 'GPay', handle: '@okhdfcbank', accent: 'text-sky-300' },
+  { id: 'phonepe', name: 'PhonePe', short: 'PhonePe', handle: '@ybl', accent: 'text-violet-300' },
+  { id: 'paytm', name: 'Paytm', short: 'Paytm', handle: '@paytm', accent: 'text-cyan-300' },
+] as const;
+
+type UpiAppId = (typeof UPI_APPS)[number]['id'];
+
+const DEMO_UPI_IDS = ['rahul@okhdfcbank', 'aarav@ybl', 'cineverse@paytm'];
 const INDIAN_BANKS = [
-  'HDFC Bank NetBanking',
-  'ICICI Bank NetBanking',
-  'State Bank of India',
-  'Axis Bank NetBanking',
-  'Amazon Pay / Paytm Wallet',
+  { id: 'hdfc', name: 'HDFC Bank', label: 'HDFC Bank NetBanking', code: 'HDFC' },
+  { id: 'icici', name: 'ICICI Bank', label: 'ICICI Bank NetBanking', code: 'ICICI' },
+  { id: 'sbi', name: 'SBI', label: 'State Bank of India', code: 'SBI' },
+  { id: 'axis', name: 'Axis Bank', label: 'Axis Bank NetBanking', code: 'AXIS' },
+  { id: 'kotak', name: 'Kotak / Wallet', label: 'Kotak Bank / Amazon Pay Wallet', code: 'KOTAK' },
 ];
+
+function formatCardNumber(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 16);
+  return digits.replace(/(\d{4})(?=\d)/g, '$1 ');
+}
+
+function formatExpiryInput(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 4);
+  if (digits.length <= 2) return digits;
+  return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+}
 
 export function PreviewCheckoutView({
   venue,
@@ -90,14 +148,22 @@ export function PreviewCheckoutView({
   selectedSeats,
   reclineMode,
   addonQuantities,
+  promoCode,
+  promoError,
+  holdRemainingSeconds,
   summary,
+  walletBalance,
+  paymentProviderLabel,
+  paymentMode,
   isSubmitting,
   bookingError,
   onChangeAddonQty,
+  onApplyPromoCode,
   onRemoveSeat,
   onPreviewSeatView,
   onBackToSeats,
-  onConfirmBooking,
+  onCreatePaymentOrder,
+  onVerifyPaymentOrder,
 }: PreviewCheckoutViewProps) {
   const [guest, setGuest] = useState<GuestDetails>({
     fullName: '',
@@ -106,14 +172,37 @@ export function PreviewCheckoutView({
   });
   const [errors, setErrors] = useState<GuestValidationErrors>({});
   const [paymentTab, setPaymentTab] = useState<PaymentTabId>('upi');
-  const [upiId, setUpiId] = useState<string>('rahul@okaxis');
-  const [cardLast4, setCardLast4] = useState<string>('4821');
-  const [cardExpiry, setCardExpiry] = useState<string>('08/29');
+  const [selectedUpiApp, setSelectedUpiApp] = useState<UpiAppId>('gpay');
+  const [upiId, setUpiId] = useState<string>('rahul@okhdfcbank');
+  const [cardNumber, setCardNumber] = useState<string>('');
+  const [cardExpiry, setCardExpiry] = useState<string>('');
+  const [cardCvv, setCardCvv] = useState<string>('');
   const [cardHolder, setCardHolder] = useState<string>('');
-  const [selectedBank, setSelectedBank] = useState<string>(INDIAN_BANKS[0]);
+  const [selectedBank, setSelectedBank] = useState<string>(INDIAN_BANKS[0].label);
   const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [promoDraft, setPromoDraft] = useState<string>(promoCode);
+  const [pendingOrder, setPendingOrder] = useState<ActivePendingOrder | null>(null);
+  const [copiedUri, setCopiedUri] = useState(false);
+  const [useWallet, setUseWallet] = useState(false);
 
   const selectedAddons = resolveAddonSelections(addonQuantities);
+  const walletCalc = computeWalletApplication(summary.total, walletBalance, useWallet);
+  const estimatedCashback = calculateWalletCashback(summary);
+
+  const upiQrGrid = useMemo(() => {
+    if (!pendingOrder?.order.upiIntentUri) return [];
+    return buildQrMatrix(pendingOrder.order.upiIntentUri, 21);
+  }, [pendingOrder?.order.upiIntentUri]);
+
+  const handleSelectUpiApp = (appId: UpiAppId) => {
+    setSelectedUpiApp(appId);
+    const app = UPI_APPS.find((a) => a.id === appId);
+    if (app) {
+      const localPart = (upiId.split('@')[0] || 'rahul').replace(/[^a-zA-Z0-9._-]/g, '') || 'rahul';
+      setUpiId(`${localPart}${app.handle}`);
+    }
+    setPaymentError(null);
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -123,36 +212,89 @@ export function PreviewCheckoutView({
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
 
-    let methodTitle = 'UPI (GPay / PhonePe / Paytm)';
+    let methodTitle = 'Instant UPI';
     let detailsLabel = `UPI · ${upiId.trim()}`;
+    let upiAppLabel: string | undefined;
 
-    if (paymentTab === 'upi') {
+    if (walletCalc.isFullyCovered) {
+      methodTitle = 'CineVerse Cash Wallet';
+      detailsLabel = `CineVerse Cash (${formatCurrency(walletCalc.walletApplied)})`;
+    } else if (paymentTab === 'upi') {
       const cleanedUpi = upiId.trim();
       if (!/^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9]{2,}$/.test(cleanedUpi)) {
-        setPaymentError('Enter a valid UPI ID (e.g., rahul@okaxis) or pick a quick demo ID.');
+        setPaymentError('Enter a valid UPI ID (e.g., rahul@okhdfcbank) or pick GPay/PhonePe/Paytm.');
         return;
       }
-      methodTitle = 'UPI (GPay / PhonePe / Paytm)';
-      detailsLabel = `UPI · ${cleanedUpi}`;
+      const appObj = UPI_APPS.find((a) => a.id === selectedUpiApp);
+      upiAppLabel = appObj?.name ?? 'UPI App';
+      methodTitle = `UPI (${upiAppLabel})`;
+      detailsLabel = `${upiAppLabel} · ${cleanedUpi}`;
     } else if (paymentTab === 'card') {
-      const digits = cardLast4.replace(/\D/g, '');
-      if (digits.length < 4) {
-        setPaymentError('Enter at least the last 4 card digits for checkout simulation.');
+      const digits = cardNumber.replace(/\D/g, '');
+      if (digits.length !== 16) {
+        setPaymentError('Enter a valid 16-digit card number (or tap Fill Demo Card).');
         return;
       }
-      if (!/^\d{2}\/\d{2}$/.test(cardExpiry.trim())) {
-        setPaymentError('Enter expiry in MM/YY format.');
+      const expMatch = /^(\d{2})\/(\d{2})$/.exec(cardExpiry.trim());
+      if (!expMatch || Number(expMatch[1]) < 1 || Number(expMatch[1]) > 12) {
+        setPaymentError('Enter a valid expiry date in MM/YY format.');
         return;
       }
+      const cvvDigits = cardCvv.replace(/\D/g, '');
+      if (cvvDigits.length < 3 || cvvDigits.length > 4) {
+        setPaymentError('Enter a valid 3 or 4 digit demo CVV.');
+        return;
+      }
+      if ((cardHolder.trim() || guest.fullName.trim()).length < 2) {
+        setPaymentError('Enter the name printed on the card.');
+        return;
+      }
+      // Security: Never transmit full card number or CVV to server — send only masked last 4 digits
       methodTitle = 'Credit / Debit Card';
       detailsLabel = `Card •••• ${digits.slice(-4)}`;
     } else {
-      methodTitle = 'NetBanking / Wallets';
+      methodTitle = 'NetBanking';
       detailsLabel = selectedBank;
     }
 
     setPaymentError(null);
-    await onConfirmBooking(guest, methodTitle, detailsLabel);
+    const created = await onCreatePaymentOrder(guest, methodTitle, detailsLabel, {
+      useWallet: useWallet && walletBalance > 0,
+      walletAmountRequested: walletCalc.walletApplied,
+    });
+    if (!created) return;
+
+    // Seamless instant completion when CineVerse Cash Wallet covers 100% of the order
+    if (created.order.walletOnly) {
+      await onVerifyPaymentOrder(created.order, created.cloudExtra);
+      return;
+    }
+
+    setPendingOrder({
+      order: created.order,
+      cloudExtra: created.cloudExtra,
+      method: paymentTab,
+      methodTitle,
+      detailsLabel,
+      upiAppLabel,
+    });
+  };
+
+  const handleCopyUpiUri = async () => {
+    const uri = pendingOrder?.order.upiIntentUri;
+    if (!uri) return;
+    try {
+      await navigator.clipboard.writeText(uri);
+      setCopiedUri(true);
+      window.setTimeout(() => setCopiedUri(false), 2000);
+    } catch {
+      // Clipboard optional in restricted iframe contexts
+    }
+  };
+
+  const handleAuthorizePendingOrder = async () => {
+    if (!pendingOrder || isSubmitting) return;
+    await onVerifyPaymentOrder(pendingOrder.order, pendingOrder.cloudExtra);
   };
 
   if (selectedSeats.length === 0) {
@@ -210,6 +352,30 @@ export function PreviewCheckoutView({
           </div>
         </div>
 
+        {/* Live 10-Minute Seat Hold Countdown Banner */}
+        {holdRemainingSeconds !== null && (
+          <div
+            data-testid="seat-hold-banner"
+            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-xs ${
+              holdRemainingSeconds <= 120
+                ? 'border-amber-400/50 bg-amber-500/12 text-amber-200'
+                : 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                Seats <strong className="font-mono">{selectedSeats.map((s) => s.id).join(', ')}</strong>{' '}
+                are temporarily locked for your checkout session.
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 font-mono text-sm font-bold tabular-nums">
+              <span>{holdRemainingSeconds <= 120 ? 'Expiring soon:' : 'Time left:'}</span>
+              <span data-testid="seat-hold-countdown">{formatHoldClock(holdRemainingSeconds)}</span>
+            </div>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} noValidate className="grid gap-6 lg:grid-cols-12">
           {/* LEFT COLUMN: Show Summary + Food Add-ons + Attendee Form */}
           <div className="space-y-5 lg:col-span-7">
@@ -225,7 +391,7 @@ export function PreviewCheckoutView({
                       {movie.subtitle}
                     </h2>
                     <span className="rounded border border-cyan-400/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-200">
-                      {movie.formatBadge}
+                      {movie.format}
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-amber-200/90">
@@ -457,7 +623,90 @@ export function PreviewCheckoutView({
               aria-label="Bill Breakdown and Payment"
               className="rounded-xl border border-white/10 bg-[#0d121d] p-5 space-y-5"
             >
-              <div>
+              {/* Promo Code Input & Quick-Apply Chips */}
+              <div className="border-t border-white/10 pt-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="promo-code-input"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-slate-300"
+                  >
+                    <Tag className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+                    <span>Promo Code</span>
+                  </label>
+                  {summary.promoCode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPromoDraft('');
+                        onApplyPromoCode('');
+                      }}
+                      className="text-[11px] font-medium text-rose-300 hover:text-rose-200"
+                    >
+                      Remove {summary.promoCode}
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    id="promo-code-input"
+                    data-testid="promo-code-input"
+                    type="text"
+                    value={promoDraft}
+                    onChange={(e) => setPromoDraft(e.target.value.toUpperCase())}
+                    placeholder="WELCOME100 or POPCORN50"
+                    className="flex-1 rounded-lg border border-white/15 bg-[#090d16] px-3 py-2 font-mono text-xs uppercase text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    data-testid="apply-promo-btn"
+                    onClick={() => onApplyPromoCode(promoDraft.trim().toUpperCase())}
+                    className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/25"
+                  >
+                    Apply
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {PROMO_CODES.map((rule) => {
+                    const active = summary.promoCode === rule.code;
+                    return (
+                      <button
+                        key={rule.code}
+                        type="button"
+                        data-testid={`promo-chip-${rule.code}`}
+                        onClick={() => {
+                          setPromoDraft(rule.code);
+                          onApplyPromoCode(rule.code);
+                        }}
+                        className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
+                          active
+                            ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
+                            : 'border-white/10 bg-[#090d16] text-slate-400 hover:border-amber-400/40 hover:text-amber-200'
+                        }`}
+                      >
+                        <span className="font-mono font-bold">{rule.code}</span> · {rule.title}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {promoError && (
+                  <p role="alert" className="text-[11px] text-amber-300">
+                    {promoError}
+                  </p>
+                )}
+                {summary.promoCode && summary.promoDiscount > 0 && (
+                  <p
+                    data-testid="promo-applied-msg"
+                    className="text-[11px] font-medium text-emerald-300"
+                  >
+                    Applied {summary.promoCode}: saving {formatCurrency(summary.promoDiscount)} on this order.
+                  </p>
+                )}
+              </div>
+
+              <div className="border-t border-white/10 pt-4">
                 <h2 className="font-display text-base font-semibold text-white">
                   Bill Breakdown (₹)
                 </h2>
@@ -482,6 +731,17 @@ export function PreviewCheckoutView({
                       {formatCurrency(summary.addonsSubtotal)}
                     </span>
                   </div>
+                  {summary.promoDiscount > 0 && (
+                    <div
+                      data-testid="bill-promo-discount"
+                      className="flex justify-between text-emerald-300 font-medium"
+                    >
+                      <span>Promo Discount ({summary.promoCode})</span>
+                      <span className="font-mono tabular-nums">
+                        -{formatCurrency(summary.promoDiscount)}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between text-slate-400">
                     <span>
                       Convenience Fee ({formatCurrency(CONVENIENCE_FEE_PER_TICKET_INR)} ×{' '}
@@ -499,10 +759,73 @@ export function PreviewCheckoutView({
                   </div>
                   <div className="flex justify-between border-t border-white/10 pt-3 text-base font-bold text-white">
                     <span>Grand Total Payable</span>
-                    <span className="font-mono text-lg text-cyan-300 tabular-nums">
+                    <span
+                      data-testid="checkout-grand-total"
+                      className="font-mono text-lg text-cyan-300 tabular-nums"
+                    >
                       {formatCurrency(summary.total)}
                     </span>
                   </div>
+
+                  {/* CineVerse Cash Wallet Toggle */}
+                  <div
+                    className={`mt-3 rounded-xl border p-3 transition-colors ${
+                      walletCalc.walletApplied > 0
+                        ? 'border-emerald-400/50 bg-emerald-500/12'
+                        : 'border-white/12 bg-[#090d16]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-white">
+                        <input
+                          type="checkbox"
+                          data-testid="use-wallet-checkbox"
+                          disabled={walletBalance <= 0}
+                          checked={useWallet && walletBalance > 0}
+                          onChange={(e) => setUseWallet(e.target.checked)}
+                          className="h-4 w-4 accent-emerald-500"
+                        />
+                        <Wallet className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                        <span>Use CineVerse Cash Wallet</span>
+                      </label>
+                      <span
+                        data-testid="checkout-wallet-balance"
+                        className="font-mono text-xs font-bold text-emerald-300 tabular-nums"
+                      >
+                        Avail: {formatCurrency(walletBalance)}
+                      </span>
+                    </div>
+
+                    {walletCalc.walletApplied > 0 && (
+                      <div className="mt-2 space-y-1 border-t border-emerald-400/20 pt-2 text-[11px]">
+                        <div className="flex justify-between text-emerald-200">
+                          <span>Wallet Credit Applied</span>
+                          <span className="font-mono font-bold tabular-nums">
+                            -{formatCurrency(walletCalc.walletApplied)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between font-semibold text-white">
+                          <span>Remaining Payable via UPI / Card</span>
+                          <span
+                            data-testid="checkout-remaining-payable"
+                            className="font-mono text-cyan-300 tabular-nums"
+                          >
+                            {formatCurrency(walletCalc.remainingPayable)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {estimatedCashback > 0 && (
+                    <p className="flex items-center gap-1.5 pt-1 text-[11px] font-medium text-emerald-300">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        Earn <strong>{formatCurrency(estimatedCashback)}</strong> (5%) CineVerse
+                        Cashback after checkout!
+                      </span>
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -540,26 +863,54 @@ export function PreviewCheckoutView({
 
                 {/* Method-Specific Fields */}
                 {paymentTab === 'upi' && (
-                  <div className="rounded-lg border border-white/10 bg-[#090d16] p-3.5 space-y-2.5">
-                    <label
-                      htmlFor="upi-id-input"
-                      className="block text-xs font-medium text-slate-300"
-                    >
-                      UPI ID / VPA
-                    </label>
-                    <input
-                      id="upi-id-input"
-                      type="text"
-                      value={upiId}
-                      onChange={(e) => {
-                        setUpiId(e.target.value);
-                        if (paymentError) setPaymentError(null);
-                      }}
-                      placeholder="yourname@okaxis"
-                      className="w-full rounded-lg border border-white/15 bg-[#0d121d] px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
-                    />
+                  <div className="rounded-lg border border-white/10 bg-[#090d16] p-3.5 space-y-3">
+                    <div className="grid grid-cols-3 gap-2">
+                      {UPI_APPS.map((app) => {
+                        const active = selectedUpiApp === app.id;
+                        return (
+                          <button
+                            key={app.id}
+                            type="button"
+                            data-testid={`upi-app-${app.id}`}
+                            onClick={() => handleSelectUpiApp(app.id)}
+                            className={`flex flex-col items-center justify-center rounded-lg border px-2 py-2.5 text-center transition-colors ${
+                              active
+                                ? 'border-cyan-400 bg-cyan-500/15 text-white'
+                                : 'border-white/10 bg-[#0d121d] text-slate-300 hover:border-white/25'
+                            }`}
+                          >
+                            <span className={`text-xs font-bold ${app.accent}`}>{app.short}</span>
+                            <span className="mt-0.5 font-mono text-[10px] text-slate-400">
+                              {app.handle}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="upi-id-input"
+                        className="mb-1 block text-xs font-medium text-slate-300"
+                      >
+                        UPI ID / VPA
+                      </label>
+                      <input
+                        id="upi-id-input"
+                        data-testid="upi-id-input"
+                        type="text"
+                        value={upiId}
+                        onChange={(e) => {
+                          setUpiId(e.target.value);
+                          if (paymentError) setPaymentError(null);
+                        }}
+                        placeholder="yourname@okhdfcbank"
+                        className="w-full rounded-lg border border-white/15 bg-[#0d121d] px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                      />
+                    </div>
+
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] text-slate-400">Quick demo UPI:</span>
+                      <span className="text-[11px] text-slate-400">Quick demo:</span>
                       {DEMO_UPI_IDS.map((demoId) => (
                         <button
                           key={demoId}
@@ -568,7 +919,7 @@ export function PreviewCheckoutView({
                             setUpiId(demoId);
                             setPaymentError(null);
                           }}
-                          className={`rounded border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                          className={`rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
                             upiId === demoId
                               ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
                               : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25'
@@ -578,32 +929,55 @@ export function PreviewCheckoutView({
                         </button>
                       ))}
                     </div>
+
+                    <p className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                      <QrCode className="h-3.5 w-3.5 shrink-0 text-cyan-300" aria-hidden="true" />
+                      <span>Next step generates a server-signed dynamic UPI QR code.</span>
+                    </p>
                   </div>
                 )}
 
                 {paymentTab === 'card' && (
                   <div className="rounded-lg border border-white/10 bg-[#090d16] p-3.5 space-y-3">
-                    <p className="text-[11px] text-slate-400">
-                      Demo checkout preview only — do not enter real card credentials.
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] text-slate-400">
+                        Only the last 4 digits leave your browser.
+                      </p>
+                      <button
+                        type="button"
+                        data-testid="fill-demo-card-btn"
+                        onClick={() => {
+                          setCardNumber('4532 8910 2345 4821');
+                          setCardExpiry('08/29');
+                          setCardCvv('734');
+                          setCardHolder(guest.fullName.trim() || 'Aarav Sharma');
+                          setPaymentError(null);
+                        }}
+                        className="shrink-0 rounded border border-cyan-400/35 bg-cyan-500/12 px-2 py-1 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/20"
+                      >
+                        Fill Demo Card
+                      </button>
+                    </div>
                     <div>
                       <label
-                        htmlFor="card-digits"
+                        htmlFor="card-number"
                         className="mb-1 block text-xs font-medium text-slate-300"
                       >
-                        Last 4 Digits (Demo Card)
+                        Card Number
                       </label>
                       <input
-                        id="card-digits"
+                        id="card-number"
+                        data-testid="card-number-input"
                         type="text"
-                        maxLength={4}
-                        value={cardLast4}
+                        inputMode="numeric"
+                        maxLength={19}
+                        value={cardNumber}
                         onChange={(e) => {
-                          setCardLast4(e.target.value.replace(/\D/g, '').slice(0, 4));
+                          setCardNumber(formatCardNumber(e.target.value));
                           if (paymentError) setPaymentError(null);
                         }}
-                        placeholder="4821"
-                        className="w-full rounded-lg border border-white/15 bg-[#0d121d] px-3 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+                        placeholder="4532 8910 2345 4821"
+                        className="w-full rounded-lg border border-white/15 bg-[#0d121d] px-3 py-2 font-mono text-xs tracking-wider text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
                       />
                     </div>
                     <div className="grid grid-cols-2 gap-2.5">
@@ -616,63 +990,99 @@ export function PreviewCheckoutView({
                         </label>
                         <input
                           id="card-expiry"
+                          data-testid="card-expiry-input"
                           type="text"
+                          inputMode="numeric"
                           maxLength={5}
                           value={cardExpiry}
-                          onChange={(e) => setCardExpiry(e.target.value)}
+                          onChange={(e) => {
+                            setCardExpiry(formatExpiryInput(e.target.value));
+                            if (paymentError) setPaymentError(null);
+                          }}
                           placeholder="08/29"
-                          className="w-full rounded-lg border border-white/15 bg-[#0d121d] px-3 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+                          className="w-full rounded-lg border border-white/15 bg-[#0d121d] px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
                         />
                       </div>
                       <div>
                         <label
-                          htmlFor="card-holder"
+                          htmlFor="card-cvv"
                           className="mb-1 block text-xs font-medium text-slate-300"
                         >
-                          Name on Card
+                          CVV (Demo)
                         </label>
                         <input
-                          id="card-holder"
-                          type="text"
-                          value={cardHolder}
-                          onChange={(e) => setCardHolder(e.target.value)}
-                          placeholder={guest.fullName || 'Aarav Sharma'}
-                          className="w-full rounded-lg border border-white/15 bg-[#0d121d] px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
+                          id="card-cvv"
+                          data-testid="card-cvv-input"
+                          type="password"
+                          inputMode="numeric"
+                          maxLength={4}
+                          value={cardCvv}
+                          onChange={(e) => {
+                            setCardCvv(e.target.value.replace(/\D/g, '').slice(0, 4));
+                            if (paymentError) setPaymentError(null);
+                          }}
+                          placeholder="•••"
+                          className="w-full rounded-lg border border-white/15 bg-[#0d121d] px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
                         />
                       </div>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="card-holder"
+                        className="mb-1 block text-xs font-medium text-slate-300"
+                      >
+                        Name on Card
+                      </label>
+                      <input
+                        id="card-holder"
+                        type="text"
+                        value={cardHolder}
+                        onChange={(e) => setCardHolder(e.target.value)}
+                        placeholder={guest.fullName || 'Aarav Sharma'}
+                        className="w-full rounded-lg border border-white/15 bg-[#0d121d] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                      />
                     </div>
                   </div>
                 )}
 
                 {paymentTab === 'netbanking' && (
-                  <div className="rounded-lg border border-white/10 bg-[#090d16] p-3.5 space-y-2">
-                    <label
-                      htmlFor="bank-select"
-                      className="block text-xs font-medium text-slate-300"
-                    >
-                      Choose Bank or Wallet
-                    </label>
-                    <select
-                      id="bank-select"
-                      value={selectedBank}
-                      onChange={(e) => setSelectedBank(e.target.value)}
-                      className="w-full rounded-lg border border-white/15 bg-[#0d121d] px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
-                    >
-                      {INDIAN_BANKS.map((bank) => (
-                        <option key={bank} value={bank}>
-                          {bank}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="rounded-lg border border-white/10 bg-[#090d16] p-3.5 space-y-2.5">
+                    <span className="block text-xs font-medium text-slate-300">
+                      Select Indian Bank or Wallet
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      {INDIAN_BANKS.map((bank) => {
+                        const active = selectedBank === bank.label;
+                        return (
+                          <button
+                            key={bank.id}
+                            type="button"
+                            onClick={() => setSelectedBank(bank.label)}
+                            className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                              active
+                                ? 'border-cyan-400 bg-cyan-500/15 font-semibold text-white'
+                                : 'border-white/10 bg-[#0d121d] text-slate-300 hover:border-white/25'
+                            }`}
+                          >
+                            <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-cyan-200">
+                              {bank.code}
+                            </span>
+                            <span className="truncate">{bank.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
                 {paymentError && (
-                  <p className="text-xs text-rose-400">{paymentError}</p>
+                  <p role="alert" className="text-xs text-rose-400">
+                    {paymentError}
+                  </p>
                 )}
               </div>
 
-              {bookingError && (
+              {bookingError && !pendingOrder && (
                 <div
                   role="alert"
                   className="flex items-start gap-2.5 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200"
@@ -691,32 +1101,215 @@ export function PreviewCheckoutView({
                 </div>
               )}
 
+              <div
+                data-testid="payment-mode-badge"
+                className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/[0.08] px-3 py-1.5 text-[11px] font-semibold text-amber-200"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                <span>
+                  {paymentMode === 'live'
+                    ? paymentProviderLabel
+                    : 'Simulated Live Payment (Sandbox Mode)'}
+                </span>
+              </div>
+
               <button
                 type="submit"
                 disabled={isSubmitting}
+                data-testid="pay-verify-btn"
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-cyan-500 px-5 py-3 text-sm font-semibold text-slate-950 transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-70"
               >
                 {isSubmitting ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    <span>Verifying Seats & Processing Payment...</span>
+                    <span>Processing Secure Order...</span>
+                  </>
+                ) : walletCalc.isFullyCovered ? (
+                  <>
+                    <Wallet className="h-4 w-4" aria-hidden="true" />
+                    <span>Pay with CineVerse Cash ({formatCurrency(walletCalc.walletApplied)})</span>
+                  </>
+                ) : paymentTab === 'upi' ? (
+                  <>
+                    <QrCode className="h-4 w-4" aria-hidden="true" />
+                    <span>
+                      Generate UPI QR &amp; Pay {formatCurrency(walletCalc.remainingPayable)}
+                    </span>
                   </>
                 ) : (
                   <>
                     <Lock className="h-4 w-4" aria-hidden="true" />
-                    <span>Pay {formatCurrency(summary.total)} & Confirm Booking</span>
+                    <span>Pay {formatCurrency(walletCalc.remainingPayable)} &amp; Verify Order</span>
                   </>
                 )}
               </button>
 
-              <p className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-                <span>Atomic double-booking guard locks your seats across reloads</span>
+              <p className="text-center text-[11px] text-slate-400">
+                Server-signed HMAC-SHA256 order token · Zero client-side bypasses
               </p>
             </section>
           </div>
         </form>
       </div>
+
+      {/* Server-Signed UPI QR & Payment Authorization Sheet */}
+      {pendingOrder && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Payment Authorization Sheet"
+          data-testid="payment-sheet-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-white/15 bg-[#0e1422] shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-white/10 bg-[#0b101b] px-5 py-4">
+              <div>
+                <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
+                  {pendingOrder.method === 'upi' ? 'Dynamic UPI QR Sheet' : pendingOrder.methodTitle}
+                </p>
+                <h2 className="mt-0.5 font-display text-lg font-bold text-white">
+                  Pay {formatCurrency(pendingOrder.order.amountInr)}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingOrder(null)}
+                disabled={isSubmitting}
+                aria-label="Close payment sheet"
+                className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5">
+              <div className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1.5 text-[11px] font-semibold text-amber-200">
+                <ShieldCheck className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                <span>
+                  {pendingOrder.order.mode === 'live'
+                    ? pendingOrder.order.displayName
+                    : 'Simulated Live Payment (Sandbox Mode)'}
+                </span>
+              </div>
+
+              {pendingOrder.method === 'upi' && pendingOrder.order.upiIntentUri && (
+                <div className="flex flex-col items-center rounded-xl border border-white/10 bg-[#090d16] p-4">
+                  <div className="rounded-xl bg-white p-3 shadow-inner">
+                    <svg
+                      viewBox="0 0 21 21"
+                      data-testid="dynamic-upi-qr"
+                      className="h-44 w-44"
+                      role="img"
+                      aria-label={`Dynamic UPI QR code for order ${pendingOrder.order.orderId}`}
+                    >
+                      {upiQrGrid.map((row, rIdx) =>
+                        row.map((filled, cIdx) =>
+                          filled ? (
+                            <rect
+                              key={`${rIdx}-${cIdx}`}
+                              x={cIdx}
+                              y={rIdx}
+                              width={1}
+                              height={1}
+                              fill="#090d16"
+                            />
+                          ) : null,
+                        ),
+                      )}
+                    </svg>
+                  </div>
+                  <p className="mt-2.5 text-xs font-medium text-slate-200">
+                    Scan with <strong className="text-cyan-300">{pendingOrder.upiAppLabel}</strong>{' '}
+                    or any BHIM UPI app
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleCopyUpiUri}
+                    className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-2.5 py-1 font-mono text-[10px] text-slate-300 transition-colors hover:bg-white/10"
+                  >
+                    {copiedUri ? (
+                      <Check className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+                    ) : (
+                      <Copy className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    <span>{copiedUri ? 'UPI Intent URI Copied' : 'Copy UPI Intent Link'}</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="rounded-xl border border-white/10 bg-[#090d16] p-3.5 text-xs space-y-1.5">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Payment Method</span>
+                  <span className="font-medium text-slate-100">{pendingOrder.detailsLabel}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-400">Server Order ID</span>
+                  <span className="font-mono text-cyan-300">{pendingOrder.order.orderId}</span>
+                </div>
+                {pendingOrder.order.sandboxPaymentId && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-400">Signed Txn Ref</span>
+                    <span
+                      data-testid="upi-txn-ref"
+                      className="font-mono text-emerald-300"
+                    >
+                      {pendingOrder.order.sandboxPaymentId}
+                    </span>
+                  </div>
+                )}
+                {holdRemainingSeconds !== null && (
+                  <div className="flex justify-between gap-2 border-t border-white/10 pt-1.5">
+                    <span className="text-slate-400">Seat Hold Remaining</span>
+                    <span className="font-mono font-semibold text-amber-300 tabular-nums">
+                      {formatHoldClock(holdRemainingSeconds)}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {bookingError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-200"
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                  <span>{bookingError}</span>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPendingOrder(null)}
+                  disabled={isSubmitting}
+                  className="rounded-lg border border-white/15 bg-[#090d16] px-4 py-2.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  data-testid="confirm-verify-payment-btn"
+                  disabled={isSubmitting || !pendingOrder.order.sandboxPaymentId}
+                  onClick={handleAuthorizePendingOrder}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      <span>Verifying & Locking Seats...</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                      <span>Verify Payment & Issue Pass</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
