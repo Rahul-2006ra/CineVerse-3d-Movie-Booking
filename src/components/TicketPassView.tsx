@@ -11,10 +11,16 @@ import {
   ShieldCheck,
   Sparkles,
   Ticket,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { RECLINE_CONFIGS } from '../utils/cameraPresets';
-import { checkCancellationEligibility, formatScanTime } from '../utils/operations';
+import {
+  buildWhatsappSplitMessage,
+  calculateSplitBill,
+  checkCancellationEligibility,
+  formatScanTime,
+} from '../utils/operations';
 import { buildQrMatrix } from '../utils/qrMatrix';
 import { formatCurrency, type ConfirmedTicket } from '../utils/seating';
 
@@ -117,7 +123,7 @@ function downloadTicketPng(ticket: ConfirmedTicket, qrGrid: boolean[][]): void {
   ctx.fillStyle = '#64748b';
   ctx.font = '12px monospace';
   ctx.fillText(
-    `Payment: ${ticket.paymentDetailsLabel || ticket.paymentMethod}  ·  ${ticket.paymentMode === 'live' ? 'Razorpay Live' : 'Verified Sandbox'}`,
+    `Payment: ${ticket.paymentDetailsLabel || ticket.paymentMethod}${ticket.refundShieldEnabled ? '  ·  Refund Shield Active' : ''}  ·  Offline Gate Pass`,
     46,
     460,
   );
@@ -158,6 +164,10 @@ export function TicketPassView({
   onOpenTransferModal,
 }: TicketPassViewProps) {
   const [copiedShare, setCopiedShare] = useState(false);
+  const [copiedSplit, setCopiedSplit] = useState(false);
+  const [splitPeople, setSplitPeople] = useState<number>(() =>
+    Math.max(2, Math.min(8, ticket?.seats.length ?? 2)),
+  );
 
   const qrPayload = useMemo(() => {
     if (!ticket) return '';
@@ -225,6 +235,18 @@ export function TicketPassView({
   const isCancelled = ticket.status === 'cancelled';
   const isCheckedIn = Boolean(ticket.checkedInAt);
   const cancelEligibility = checkCancellationEligibility(ticket);
+  const splitBreakdown = calculateSplitBill(ticket.summary, splitPeople);
+  const splitWhatsappText = buildWhatsappSplitMessage(ticket, splitBreakdown);
+
+  const handleCopySplitInvite = async () => {
+    try {
+      await navigator.clipboard.writeText(splitWhatsappText);
+    } catch {
+      // Clipboard may be restricted inside sandboxed frames
+    }
+    setCopiedSplit(true);
+    window.setTimeout(() => setCopiedSplit(false), 2500);
+  };
 
   return (
     <main className="flex-1 overflow-y-auto bg-[#080b12] px-4 py-8 lg:px-8 print:bg-white print:p-0">
@@ -276,8 +298,8 @@ export function TicketPassView({
           </span>
         </div>
 
-        {/* Cashback / Transfer Highlights */}
-        {!isCancelled && (ticket.cashbackEarned || ticket.transferredFrom) && (
+        {/* Cashback / Shield / Transfer Highlights */}
+        {!isCancelled && (ticket.cashbackEarned || ticket.transferredFrom || ticket.refundShieldEnabled) && (
           <div className="flex flex-wrap items-center gap-2 print:hidden">
             {ticket.cashbackEarned && ticket.cashbackEarned > 0 ? (
               <span
@@ -291,6 +313,15 @@ export function TicketPassView({
                 </span>
               </span>
             ) : null}
+            {ticket.refundShieldEnabled && (
+              <span
+                data-testid="ticket-refund-shield-badge"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/12 px-3 py-1.5 text-xs font-semibold text-cyan-200"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+                <span>Refund Shield Active · 100% Instant Refund Eligible</span>
+              </span>
+            )}
             {ticket.transferredFrom && (
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/12 px-3 py-1.5 text-xs font-semibold text-cyan-200">
                 <Send className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
@@ -431,6 +462,9 @@ export function TicketPassView({
                 <span className="mt-0.5 block font-mono text-[11px] text-slate-400 tabular-nums print:text-slate-600">
                   Fee {formatCurrency(ticket.summary.convenienceFee)} + GST{' '}
                   {formatCurrency(ticket.summary.gstAmount)}
+                  {(ticket.summary.refundShieldFee ?? 0) > 0
+                    ? ` + Shield ${formatCurrency(ticket.summary.refundShieldFee ?? 0)}`
+                    : ''}
                 </span>
                 {ticket.summary.promoDiscount > 0 && (
                   <span className="mt-0.5 block font-mono text-[11px] font-semibold text-emerald-300 print:text-emerald-700">
@@ -489,8 +523,88 @@ export function TicketPassView({
           </div>
         </article>
 
+        {/* Split Bill with Friends */}
+        {!isCancelled && (
+          <section
+            aria-label="Split bill with friends"
+            data-testid="split-bill-panel"
+            className="rounded-2xl border border-white/12 bg-[#0d121d] p-5 space-y-3.5 print:hidden"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Users className="h-4 w-4 text-cyan-300" aria-hidden="true" />
+                <div>
+                  <h2 className="font-display text-sm font-bold text-white">
+                    Split Bill with Friends
+                  </h2>
+                  <p className="text-[11px] text-slate-400">
+                    Exact rupee-reconciled share (tickets + F&amp;B + tax)
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-slate-400">Split between:</span>
+                <select
+                  aria-label="Split bill people count"
+                  data-testid="split-people-select"
+                  value={splitPeople}
+                  onChange={(e) => setSplitPeople(Number(e.target.value))}
+                  className="rounded-lg border border-white/15 bg-[#090d16] px-2.5 py-1 font-mono text-xs font-bold text-white focus:border-cyan-400 focus:outline-none"
+                >
+                  {[2, 3, 4, 5, 6, 7, 8].map((n) => (
+                    <option key={n} value={n} className="bg-[#090d16]">
+                      {n} Friends
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {splitBreakdown.shares.map((share) => (
+                <div
+                  key={share.label}
+                  className="rounded-lg border border-white/8 bg-[#090d16] px-3 py-2 text-center"
+                >
+                  <span className="block text-[10px] font-medium text-slate-400">{share.label}</span>
+                  <span className="mt-0.5 block font-mono text-sm font-bold text-cyan-300 tabular-nums">
+                    {formatCurrency(share.amount)}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/8 pt-3 text-[11px]">
+              <span className="text-slate-400 tabular-nums">
+                Per person avg: Tickets {formatCurrency(splitBreakdown.ticketsPerPerson)} · F&amp;B{' '}
+                {formatCurrency(splitBreakdown.addonsPerPerson)} · Fees/Tax{' '}
+                {formatCurrency(splitBreakdown.feesPerPerson)}
+                {ticket.summary.promoDiscount > 0
+                  ? ` · Offer -${formatCurrency(Math.round(ticket.summary.promoDiscount / splitBreakdown.peopleCount))}`
+                  : ''}
+              </span>
+              <button
+                type="button"
+                data-testid="copy-whatsapp-split-btn"
+                onClick={handleCopySplitInvite}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/12 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/22"
+              >
+                {copiedSplit ? (
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {copiedSplit ? 'WhatsApp Split Invite Copied!' : 'Copy WhatsApp Split Invite'}
+                </span>
+              </button>
+            </div>
+          </section>
+        )}
+
         {/* Action Buttons */}
-        <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-4 print:hidden">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -499,16 +613,17 @@ export function TicketPassView({
               className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/12 px-3 py-2 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/22"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Download</span>
+              <span>Save Offline Ticket (PNG)</span>
             </button>
 
             <button
               type="button"
+              data-testid="print-ticket-btn"
               onClick={() => window.print()}
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0d121d] px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10"
             >
               <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Print</span>
+              <span>Print Pass</span>
             </button>
 
             <a

@@ -1,6 +1,8 @@
 import { useMemo, useRef } from 'react';
 import {
   ArrowRight,
+  Bookmark,
+  BookmarkCheck,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -8,6 +10,7 @@ import {
   MapPin,
   PlayCircle,
   Sparkles,
+  Star,
 } from 'lucide-react';
 import {
   CITIES,
@@ -19,6 +22,7 @@ import {
   type ShowtimeOption,
   type VenueOption,
 } from '../data/movies';
+import { calculateReviewSummary, type MovieReview } from '../utils/operations';
 import { formatCurrency, generateSeats, getShowtimeKey } from '../utils/seating';
 
 interface TimeSelectionViewProps {
@@ -30,12 +34,15 @@ interface TimeSelectionViewProps {
   selectedDateId: string;
   selectedShowtime: ShowtimeOption;
   bookedExtraByShowtime: Record<string, string[]>;
+  reviewsByMovie: Record<string, MovieReview[]>;
+  watchlistMovieIds: string[];
   onSelectCity: (cityId: string) => void;
   onSelectVenue: (venueId: string) => void;
   onSelectMovie: (movieId: string) => void;
   onSelectDate: (dateId: string) => void;
   onSelectShowtime: (showtime: ShowtimeOption) => void;
   onOpenTrailer: (movie: MovieOption) => void;
+  onToggleWatchlist: (movieId: string) => void;
   onContinueToSeats: () => void;
 }
 
@@ -48,12 +55,15 @@ export function TimeSelectionView({
   selectedDateId,
   selectedShowtime,
   bookedExtraByShowtime,
+  reviewsByMovie,
+  watchlistMovieIds,
   onSelectCity,
   onSelectVenue,
   onSelectMovie,
   onSelectDate,
   onSelectShowtime,
   onOpenTrailer,
+  onToggleWatchlist,
   onContinueToSeats,
 }: TimeSelectionViewProps) {
   const dateStripRef = useRef<HTMLDivElement>(null);
@@ -272,6 +282,8 @@ export function TimeSelectionView({
           <div className="grid gap-4">
             {movies.map((movie) => {
               const isSelected = movie.id === selectedMovie.id;
+              const isSaved = watchlistMovieIds.includes(movie.id);
+              const revSummary = calculateReviewSummary(reviewsByMovie[movie.id] ?? []);
               return (
                 <div
                   key={movie.id}
@@ -316,6 +328,12 @@ export function TimeSelectionView({
                           <span className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-200">
                             {movie.rating}
                           </span>
+                          {revSummary.count > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded border border-amber-400/35 bg-amber-500/12 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                              <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" aria-hidden="true" />
+                              {revSummary.averageRating} ({revSummary.count})
+                            </span>
+                          )}
                           {movie.isPartnerProgrammed && (
                             <span className="rounded border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200">
                               Partner Premiere
@@ -336,15 +354,35 @@ export function TimeSelectionView({
                         <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-300">
                           {movie.synopsis}
                         </p>
-                        <button
-                          type="button"
-                          data-testid={`trailer-btn-${movie.id}`}
-                          onClick={() => onOpenTrailer(movie)}
-                          className="mt-2.5 inline-flex items-center gap-1.5 rounded-md border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold text-cyan-200 transition-colors hover:border-cyan-400/45 hover:bg-cyan-500/15"
-                        >
-                          <PlayCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Trailer & Info ({movie.trailerDuration})</span>
-                        </button>
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid={`trailer-btn-${movie.id}`}
+                            onClick={() => onOpenTrailer(movie)}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold text-cyan-200 transition-colors hover:border-cyan-400/45 hover:bg-cyan-500/15"
+                          >
+                            <PlayCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Trailer &amp; Reviews ({movie.trailerDuration})</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`watchlist-btn-${movie.id}`}
+                            aria-pressed={isSaved}
+                            onClick={() => onToggleWatchlist(movie.id)}
+                            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                              isSaved
+                                ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                                : 'border-white/12 bg-white/[0.03] text-slate-300 hover:border-amber-400/40 hover:text-amber-200'
+                            }`}
+                          >
+                            {isSaved ? (
+                              <BookmarkCheck className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                            ) : (
+                              <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                            <span>{isSaved ? 'Watchlisted' : 'Remind Me'}</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
 

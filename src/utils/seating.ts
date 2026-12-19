@@ -44,6 +44,8 @@ export interface BookingSummary {
   promoDiscount: number;
   convenienceFee: number;
   gstAmount: number;
+  refundShieldEnabled?: boolean;
+  refundShieldFee?: number;
   total: number;
 }
 
@@ -51,16 +53,36 @@ export interface PromoCodeRule {
   code: string;
   title: string;
   description: string;
+  offerTag: string;
   discountInr: number;
+  discountPercent?: number;
+  maxDiscountInr?: number;
   minOrderInr?: number;
   requiresAddons?: boolean;
 }
 
 export const PROMO_CODES: PromoCodeRule[] = [
   {
+    code: 'HDFC15',
+    title: '15% Off (up to ₹150)',
+    description: '15% instant bank offer on HDFC Cards / NetBanking, up to ₹150',
+    offerTag: 'Bank Offer',
+    discountInr: 0,
+    discountPercent: 15,
+    maxDiscountInr: 150,
+  },
+  {
+    code: 'RUPAY50',
+    title: '₹50 Instant Off',
+    description: 'Flat ₹50 instant discount via RuPay Credit Card on UPI',
+    offerTag: 'UPI Offer',
+    discountInr: 50,
+  },
+  {
     code: 'WELCOME100',
     title: '₹100 Off',
     description: 'Flat ₹100 off on orders of ₹700 or more',
+    offerTag: 'Promo',
     discountInr: 100,
     minOrderInr: 700,
   },
@@ -68,6 +90,7 @@ export const PROMO_CODES: PromoCodeRule[] = [
     code: 'POPCORN50',
     title: '₹50 Off F&B',
     description: 'Flat ₹50 off when you add snacks or beverages',
+    offerTag: 'F&B Offer',
     discountInr: 50,
     requiresAddons: true,
   },
@@ -126,6 +149,9 @@ export interface ConfirmedTicket {
   transferCreatedAt?: string;
   transferredFrom?: string;
   transferredAt?: string;
+  // Final Sprint: Refund Shield
+  refundShieldEnabled?: boolean;
+  refundShieldFee?: number;
 }
 
 export const FOOD_ADDONS: FoodAddonOption[] = [
@@ -157,6 +183,7 @@ export const AUDITORIUM_ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'
 export const MAX_SEATS_PER_BOOKING = 8;
 export const CONVENIENCE_FEE_PER_TICKET_INR = 35;
 export const GST_RATE_ON_CONVENIENCE_FEE = 0.18;
+export const REFUND_SHIELD_PER_TICKET_INR = 49;
 
 function roundInr(value: number): number {
   return Math.round(value);
@@ -450,7 +477,7 @@ export function evaluatePromoCode(
     return {
       code: null,
       discount: 0,
-      error: `Promo code "${normalized}" is invalid. Try WELCOME100 or POPCORN50.`,
+      error: `Promo code "${normalized}" is invalid. Try HDFC15, RUPAY50, WELCOME100, or POPCORN50.`,
     };
   }
   if (rule.requiresAddons) {
@@ -475,6 +502,15 @@ export function evaluatePromoCode(
       error: `Add ₹${(rule.minOrderInr - orderSubtotal).toLocaleString('en-IN')} more to unlock ${rule.code}.`,
     };
   }
+  if (rule.discountPercent && rule.discountPercent > 0) {
+    const rawPct = Math.round((orderSubtotal * rule.discountPercent) / 100);
+    const capped = rule.maxDiscountInr ? Math.min(rawPct, rule.maxDiscountInr) : rawPct;
+    return {
+      code: rule.code,
+      discount: Math.min(capped, orderSubtotal),
+      error: null,
+    };
+  }
   return {
     code: rule.code,
     discount: Math.min(rule.discountInr, orderSubtotal),
@@ -486,6 +522,7 @@ export function calculateBookingSummary(
   selectedSeats: SeatData[],
   addonQuantities: Record<string, number> = {},
   promoCodeInput?: string | null,
+  refundShieldEnabled: boolean = false,
 ): BookingSummary {
   const count = selectedSeats.length;
   if (count === 0) {
@@ -497,6 +534,8 @@ export function calculateBookingSummary(
       promoDiscount: 0,
       convenienceFee: 0,
       gstAmount: 0,
+      refundShieldEnabled: false,
+      refundShieldFee: 0,
       total: 0,
     };
   }
@@ -511,9 +550,18 @@ export function calculateBookingSummary(
   const promo = evaluatePromoCode(promoCodeInput, ticketSubtotal, addonsSubtotal);
   const convenienceFee = roundInr(count * CONVENIENCE_FEE_PER_TICKET_INR);
   const gstAmount = roundInr(convenienceFee * GST_RATE_ON_CONVENIENCE_FEE);
+  const shieldActive = Boolean(refundShieldEnabled);
+  const refundShieldFee = shieldActive ? roundInr(count * REFUND_SHIELD_PER_TICKET_INR) : 0;
   const total = Math.max(
     0,
-    roundInr(ticketSubtotal + addonsSubtotal - promo.discount + convenienceFee + gstAmount),
+    roundInr(
+      ticketSubtotal +
+        addonsSubtotal -
+        promo.discount +
+        convenienceFee +
+        gstAmount +
+        refundShieldFee,
+    ),
   );
 
   return {
@@ -524,6 +572,8 @@ export function calculateBookingSummary(
     promoDiscount: promo.discount,
     convenienceFee,
     gstAmount,
+    refundShieldEnabled: shieldActive,
+    refundShieldFee,
     total,
   };
 }

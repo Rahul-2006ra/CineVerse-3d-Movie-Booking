@@ -6,6 +6,7 @@ import {
   Cloud,
   Film,
   MapPin,
+  Sparkles,
   Ticket,
   Wallet,
 } from 'lucide-react';
@@ -44,6 +45,7 @@ interface HeaderBarProps {
   onSelectStep: (step: BookingStepId) => void;
   onToggleBoxOffice: () => void;
   onOpenMyBookings: () => void;
+  onOpenConcierge: () => void;
   onToggleCloudSignIn: () => void;
 }
 
@@ -77,6 +79,7 @@ export function HeaderBar({
   onSelectStep,
   onToggleBoxOffice,
   onOpenMyBookings,
+  onOpenConcierge,
   onToggleCloudSignIn,
 }: HeaderBarProps) {
   const cityVenues = VENUES.filter((v) => v.cityId === selectedCityId);
@@ -98,6 +101,16 @@ export function HeaderBar({
             </div>
 
             <div className="flex items-center gap-1.5 sm:hidden">
+              <button
+                type="button"
+                onClick={onOpenConcierge}
+                data-testid="mobile-concierge-btn"
+                title="CineVerse AI Concierge"
+                className="inline-flex items-center gap-1 rounded-md border border-cyan-400/40 bg-cyan-500/15 px-2 py-1 text-[11px] font-semibold text-cyan-200 whitespace-nowrap transition-colors"
+              >
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                <span>AI</span>
+              </button>
               <button
                 type="button"
                 onClick={onToggleBoxOffice}
@@ -325,6 +338,17 @@ export function HeaderBar({
                 <span>{formatCountdown(holdRemainingSeconds)}</span>
               </span>
             )}
+
+            <button
+              type="button"
+              onClick={onOpenConcierge}
+              data-testid="header-concierge-btn"
+              title="CineVerse AI Concierge & Smart Seat Matchmaker"
+              className="inline-flex items-center gap-1.5 rounded-md border border-cyan-400/45 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 whitespace-nowrap transition-colors hover:bg-cyan-500/25"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+              <span>AI Concierge</span>
+            </button>
 
             <button
               type="button"

@@ -1,9 +1,11 @@
 import type { User } from 'firebase/auth';
 import type { MovieOption } from '../data/movies';
 import type { ReclineMode } from '../utils/cameraPresets';
+import type { ConciergeResponse } from '../utils/concierge';
 import type {
   CustomMovieInput,
   GateScanResult,
+  MovieReview,
   RefundBreakdown,
   WalletTransaction,
 } from '../utils/operations';
@@ -26,12 +28,17 @@ const STORAGE_TICKETS_KEY = 'cineverse3d_booking_history_v1';
 const STORAGE_WALLET_KEY = 'cineverse3d_wallet_v1';
 const STORAGE_MOVIES_KEY = 'cineverse3d_custom_movies_v1';
 
+const STORAGE_REVIEWS_KEY = 'cineverse3d_reviews_v1';
+const STORAGE_WATCHLIST_KEY = 'cineverse3d_watchlist_v1';
+
 export interface PersistedBookingState {
   bookedByShowtime: Record<string, string[]>;
   bookings: ConfirmedTicket[];
   walletBalance: number;
   walletTransactions: WalletTransaction[];
   customMovies: MovieOption[];
+  reviewsByMovie?: Record<string, MovieReview[]>;
+  watchlistMovieIds?: string[];
   paymentProvider?: string;
   paymentMode?: 'live' | 'sandbox';
   paymentProviderLabel?: string;
@@ -59,6 +66,7 @@ export interface CreateBookingInput {
   reclineMode: ReclineMode;
   addonQuantities: Record<string, number>;
   promoCode?: string | null;
+  refundShieldEnabled?: boolean;
   useWallet?: boolean;
   walletAmountRequested?: number;
   holdId?: string | null;
@@ -107,6 +115,8 @@ export function loadLocalState(): PersistedBookingState {
   let walletBalance = 0;
   let walletTransactions: WalletTransaction[] = [];
   let customMovies: MovieOption[] = [];
+  let reviewsByMovie: Record<string, MovieReview[]> = {};
+  let watchlistMovieIds: string[] = [];
   try {
     const rawBooked = localStorage.getItem(STORAGE_BOOKED_KEY);
     if (rawBooked) {
@@ -132,10 +142,28 @@ export function loadLocalState(): PersistedBookingState {
       const parsed = JSON.parse(rawMovies);
       if (Array.isArray(parsed)) customMovies = parsed;
     }
+    const rawReviews = localStorage.getItem(STORAGE_REVIEWS_KEY);
+    if (rawReviews) {
+      const parsed = JSON.parse(rawReviews);
+      if (parsed && typeof parsed === 'object') reviewsByMovie = parsed;
+    }
+    const rawWatchlist = localStorage.getItem(STORAGE_WATCHLIST_KEY);
+    if (rawWatchlist) {
+      const parsed = JSON.parse(rawWatchlist);
+      if (Array.isArray(parsed)) watchlistMovieIds = parsed;
+    }
   } catch {
     // Ignore malformed local storage
   }
-  return { bookedByShowtime, bookings, walletBalance, walletTransactions, customMovies };
+  return {
+    bookedByShowtime,
+    bookings,
+    walletBalance,
+    walletTransactions,
+    customMovies,
+    reviewsByMovie,
+    watchlistMovieIds,
+  };
 }
 
 export function saveLocalState(state: PersistedBookingState): void {
@@ -150,6 +178,12 @@ export function saveLocalState(state: PersistedBookingState): void {
       }),
     );
     localStorage.setItem(STORAGE_MOVIES_KEY, JSON.stringify(state.customMovies.slice(0, 30)));
+    if (state.reviewsByMovie) {
+      localStorage.setItem(STORAGE_REVIEWS_KEY, JSON.stringify(state.reviewsByMovie));
+    }
+    if (state.watchlistMovieIds) {
+      localStorage.setItem(STORAGE_WATCHLIST_KEY, JSON.stringify(state.watchlistMovieIds));
+    }
   } catch {
     // Ignore storage quota issues
   }
@@ -168,6 +202,8 @@ export async function loadInitialBookingState(): Promise<PersistedBookingState> 
       walletBalance: typeof data.walletBalance === 'number' ? data.walletBalance : 0,
       walletTransactions: Array.isArray(data.walletTransactions) ? data.walletTransactions : [],
       customMovies: Array.isArray(data.customMovies) ? data.customMovies : [],
+      reviewsByMovie: data.reviewsByMovie ?? {},
+      watchlistMovieIds: Array.isArray(data.watchlistMovieIds) ? data.watchlistMovieIds : [],
       paymentProvider: data.paymentProvider,
       paymentMode: data.paymentMode,
       paymentProviderLabel: data.paymentProviderLabel,
@@ -546,6 +582,77 @@ export async function publishProgrammedMovie(
   return data;
 }
 
+export async function askAiConcierge(params: {
+  query: string;
+  cityId: string;
+  dateId: string;
+}): Promise<ConciergeResponse> {
+  const res = await fetch('/api/ai/concierge', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || 'Unable to reach CineVerse AI Concierge.');
+  }
+  return (await res.json()) as ConciergeResponse;
+}
+
+export async function submitMovieReview(params: {
+  movieId: string;
+  reviewerName: string;
+  rating: number;
+  comment: string;
+  bookingCode?: string;
+}): Promise<{ review: MovieReview; reviewsByMovie: Record<string, MovieReview[]> }> {
+  const res = await fetch(`/api/movies/${encodeURIComponent(params.movieId)}/reviews`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      reviewerName: params.reviewerName,
+      rating: params.rating,
+      comment: params.comment,
+      bookingCode: params.bookingCode,
+    }),
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || 'Unable to post review.');
+  }
+  const data = (await res.json()) as {
+    review: MovieReview;
+    reviewsByMovie: Record<string, MovieReview[]>;
+  };
+  const local = loadLocalState();
+  saveLocalState({ ...local, reviewsByMovie: data.reviewsByMovie });
+  return data;
+}
+
+export async function toggleMovieWatchlist(movieId: string): Promise<{
+  movieId: string;
+  saved: boolean;
+  watchlistMovieIds: string[];
+}> {
+  const res = await fetch('/api/watchlist/toggle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ movieId }),
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || 'Unable to update watchlist.');
+  }
+  const data = (await res.json()) as {
+    movieId: string;
+    saved: boolean;
+    watchlistMovieIds: string[];
+  };
+  const local = loadLocalState();
+  saveLocalState({ ...local, watchlistMovieIds: data.watchlistMovieIds });
+  return data;
+}
+
 export async function resetDemoSeatsPersistence(
   confirmReset: string = 'RESET',
 ): Promise<PersistedBookingState> {
@@ -564,6 +671,8 @@ export async function resetDemoSeatsPersistence(
     walletBalance: 0,
     walletTransactions: [],
     customMovies: [],
+    reviewsByMovie: {},
+    watchlistMovieIds: [],
   };
   saveLocalState(emptyState);
   return emptyState;

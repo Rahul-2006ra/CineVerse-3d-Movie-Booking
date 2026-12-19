@@ -3,9 +3,14 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { MOVIES, SHOWTIMES, VENUES, type MovieOption } from './src/data/movies.ts';
+import { GoogleGenAI } from '@google/genai';
+import { MOVIES, SHOWTIMES, VENUES, getLocalDateKey, type MovieOption, type ShowtimeOption } from './src/data/movies.ts';
 import { calculateBoxOfficeAnalytics } from './src/utils/analytics.ts';
 import type { ReclineMode } from './src/utils/cameraPresets.ts';
+import {
+  buildSmartConciergeRecommendations,
+  type ConciergeRecommendation,
+} from './src/utils/concierge.ts';
 import {
   resolvePaymentProvider,
   type PaymentProviderId,
@@ -13,14 +18,17 @@ import {
 import {
   buildProgrammedMovieOption,
   calculateRefundBreakdown,
+  calculateReviewSummary,
   calculateWalletCashback,
   checkCancellationEligibility,
   computeWalletApplication,
   evaluateGateScan,
   generateTransferCode,
+  validateMovieReviewInput,
   validateProgrammedMovie,
   validateTransferClaimRecipient,
   type CustomMovieInput,
+  type MovieReview,
   type WalletTransaction,
 } from './src/utils/operations.ts';
 import {
@@ -57,6 +65,8 @@ interface PersistedStore {
   walletBalance: number;
   walletTransactions: WalletTransaction[];
   customMovies: MovieOption[];
+  reviewsByMovie: Record<string, MovieReview[]>;
+  watchlistMovieIds: string[];
 }
 
 interface SeatHoldRecord {
@@ -91,6 +101,7 @@ interface PendingPaymentOrder {
   reclineMode: ReclineMode;
   addonQuantities: Record<string, number>;
   promoCode: string | null;
+  refundShieldEnabled: boolean;
   guest: GuestDetails;
   paymentMethod: string;
   paymentDetailsLabel?: string;
@@ -109,6 +120,8 @@ function emptyStore(): PersistedStore {
     walletBalance: 0,
     walletTransactions: [],
     customMovies: [],
+    reviewsByMovie: {},
+    watchlistMovieIds: [],
   };
 }
 
@@ -144,6 +157,13 @@ function loadStore(): PersistedStore {
         ? parsed.walletTransactions
         : [],
       customMovies: Array.isArray(parsed.customMovies) ? parsed.customMovies : [],
+      reviewsByMovie:
+        parsed.reviewsByMovie && typeof parsed.reviewsByMovie === 'object'
+          ? parsed.reviewsByMovie
+          : {},
+      watchlistMovieIds: Array.isArray(parsed.watchlistMovieIds)
+        ? parsed.watchlistMovieIds.filter((id): id is string => typeof id === 'string')
+        : [],
     };
   } catch {
     return emptyStore();
@@ -282,6 +302,7 @@ async function startServer() {
     reclineMode: ReclineMode;
     addonQuantities: Record<string, number>;
     promoCode?: string | null;
+    refundShieldEnabled?: boolean;
     guest: GuestDetails;
     paymentMethod: string;
     paymentDetailsLabel?: string;
@@ -346,6 +367,7 @@ async function startServer() {
       bookedSeats,
       input.addonQuantities,
       input.promoCode,
+      Boolean(input.refundShieldEnabled),
     );
     const bookingCode = generateBookingCode(venue.id, movie.id, input.showtime, input.seatIds);
     const pickupCode = addons.length > 0 ? generatePickupCode(bookingCode) : undefined;
@@ -381,6 +403,8 @@ async function startServer() {
       walletAmountUsed: walletApplied,
       cashbackEarned,
       transferStatus: 'none',
+      refundShieldEnabled: Boolean(summary.refundShieldEnabled),
+      refundShieldFee: summary.refundShieldFee ?? 0,
     };
 
     if (input.excludeHoldId) {
@@ -432,6 +456,8 @@ async function startServer() {
       walletBalance: store.walletBalance,
       walletTransactions: store.walletTransactions,
       customMovies: store.customMovies,
+      reviewsByMovie: store.reviewsByMovie,
+      watchlistMovieIds: store.watchlistMovieIds,
       paymentMode: paymentProvider.mode,
       paymentProvider: paymentProvider.id,
       paymentProviderLabel: paymentProvider.displayName,
@@ -481,6 +507,296 @@ async function startServer() {
     saveStore(store);
 
     res.status(201).json({ movie, customMovies: store.customMovies });
+  });
+
+  // Verified Viewer Ratings & Reviews
+  app.get('/api/movies/:movieId/reviews', (req, res) => {
+    const movieId = String(req.params.movieId ?? '').trim();
+    const reviews = store.reviewsByMovie[movieId] ?? [];
+    res.json({ movieId, reviews, summary: calculateReviewSummary(reviews) });
+  });
+
+  app.post('/api/movies/:movieId/reviews', (req, res) => {
+    const movieId = String(req.params.movieId ?? '').trim();
+    const movie = findMovieById(movieId);
+    if (!movie) {
+      res.status(404).json({ error: 'Movie not found.' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const reviewerName = typeof body.reviewerName === 'string' ? body.reviewerName.trim().slice(0, 60) : '';
+    const rating = Number(body.rating);
+    const comment = typeof body.comment === 'string' ? body.comment.trim().slice(0, 300) : '';
+    const bookingCodeInput =
+      typeof body.bookingCode === 'string' ? body.bookingCode.trim().toUpperCase() : '';
+
+    const check = validateMovieReviewInput({ reviewerName, rating, comment });
+    if (!check.ok) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+
+    // Server-side verification: grant Verified Ticket Buyer badge ONLY if an active/checked-in booking exists
+    const matchedBooking = store.bookings.find(
+      (b) =>
+        b.movieId === movieId &&
+        b.status !== 'cancelled' &&
+        (bookingCodeInput
+          ? b.bookingCode.toUpperCase() === bookingCodeInput
+          : b.guest.fullName.trim().toLowerCase() === reviewerName.toLowerCase()),
+    );
+
+    const review: MovieReview = {
+      id: `rev_${crypto.randomBytes(6).toString('hex')}`,
+      movieId,
+      reviewerName,
+      rating: Math.round(rating),
+      comment,
+      isVerifiedBuyer: Boolean(matchedBooking),
+      bookingCode: matchedBooking?.bookingCode,
+      createdAt: new Date().toISOString(),
+    };
+
+    const existing = store.reviewsByMovie[movieId] ?? [];
+    const updated = [review, ...existing].slice(0, 50);
+    store.reviewsByMovie = {
+      ...store.reviewsByMovie,
+      [movieId]: updated,
+    };
+    saveStore(store);
+
+    res.status(201).json({
+      review,
+      reviews: updated,
+      reviewsByMovie: store.reviewsByMovie,
+      summary: calculateReviewSummary(updated),
+    });
+  });
+
+  // Watchlist / Remind Me toggle
+  app.post('/api/watchlist/toggle', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const movieId = typeof body.movieId === 'string' ? body.movieId.trim() : '';
+    if (!movieId || !findMovieById(movieId)) {
+      res.status(400).json({ error: 'Invalid movie ID for watchlist.' });
+      return;
+    }
+    const exists = store.watchlistMovieIds.includes(movieId);
+    store.watchlistMovieIds = exists
+      ? store.watchlistMovieIds.filter((id) => id !== movieId)
+      : [movieId, ...store.watchlistMovieIds].slice(0, 30);
+    saveStore(store);
+    res.json({
+      movieId,
+      saved: !exists,
+      watchlistMovieIds: store.watchlistMovieIds,
+    });
+  });
+
+  // Server-side AI Cinema Concierge & Smart Seat Matchmaker (@google/genai)
+  app.post('/api/ai/concierge', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const query = typeof body.query === 'string' ? body.query.trim().slice(0, 400) : '';
+    const defaultCityId =
+      typeof body.cityId === 'string' && body.cityId.trim() ? body.cityId.trim() : 'bengaluru';
+    const dateId =
+      typeof body.dateId === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.dateId.trim())
+        ? body.dateId.trim()
+        : getLocalDateKey(new Date());
+
+    if (!query || query.length < 2) {
+      res.status(400).json({ error: 'Ask the concierge a question about movies, budget, or seats.' });
+      return;
+    }
+
+    const allMovies = [...store.customMovies, ...MOVIES];
+    const smartFallback = buildSmartConciergeRecommendations({
+      query,
+      movies: allMovies,
+      dateId,
+      defaultCityId,
+      bookedByShowtime: store.bookedByShowtime,
+    });
+
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const hasRealKey = apiKey.length > 0 && apiKey !== 'MY_GEMINI_API_KEY';
+
+    if (!hasRealKey) {
+      res.json(smartFallback);
+      return;
+    }
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const catalogSummary = allMovies.map((m) => ({
+        id: m.id,
+        title: m.title,
+        genre: m.genre,
+        format: m.format,
+        languages: m.languages,
+        rating: m.rating,
+      }));
+      const venuesSummary = VENUES.map((v) => ({
+        id: v.id,
+        cityId: v.cityId,
+        cityName: v.cityName,
+        name: v.shortName,
+        tier: v.tierBadge,
+        stdPrice: v.pricing.frontStandardPrice,
+        reclinerPrice: v.pricing.reclinerRowLPrice,
+      }));
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        store: false,
+        system_instruction:
+          'You are CineVerse AI Concierge for an Indian 3D multiplex booking platform. Use only INR (₹), never $. Pick up to 3 real movieId/venueId/showtime combinations from the provided catalog and verified candidate options that best match the user request. Keep explanations concise and enthusiastic.',
+        input: JSON.stringify({
+          userQuery: query,
+          defaultCityId,
+          dateId,
+          showtimes: SHOWTIMES,
+          movies: catalogSummary,
+          venues: venuesSummary,
+          availableAddons: FOOD_ADDONS.map((a) => ({ id: a.id, name: a.name, price: a.price })),
+          verifiedCandidatePlans: smartFallback.recommendations,
+        }),
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              reply: { type: 'string' },
+              recommendations: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    movieId: { type: 'string' },
+                    venueId: { type: 'string' },
+                    showtime: { type: 'string' },
+                    reason: { type: 'string' },
+                    sightlineTip: { type: 'string' },
+                    includeSnacks: { type: 'boolean' },
+                    groupSize: { type: 'integer' },
+                  },
+                  required: ['movieId', 'venueId', 'showtime', 'reason', 'sightlineTip'],
+                },
+              },
+            },
+            required: ['reply', 'recommendations'],
+          },
+        },
+      });
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.json(smartFallback);
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson) as {
+        reply?: string;
+        recommendations?: Array<{
+          movieId?: string;
+          venueId?: string;
+          showtime?: string;
+          reason?: string;
+          sightlineTip?: string;
+          includeSnacks?: boolean;
+          groupSize?: number;
+        }>;
+      };
+
+      const validatedRecs: ConciergeRecommendation[] = [];
+      for (const item of parsed.recommendations ?? []) {
+        if (validatedRecs.length >= 3) break;
+        const movie = allMovies.find((m) => m.id === item.movieId);
+        const venue = VENUES.find((v) => v.id === item.venueId);
+        const showtime = SHOWTIMES.find((s) => s === item.showtime) ?? '06:30 PM';
+        if (!movie || !venue) continue;
+
+        const groupSize = Math.max(1, Math.min(4, Math.round(item.groupSize ?? 2)));
+        const showKey = getShowtimeKey(venue.id, movie.id, dateId, showtime);
+        const seats = generateSeats(
+          venue.id,
+          movie.id,
+          dateId,
+          showtime,
+          new Set(store.bookedByShowtime[showKey] ?? []),
+        );
+        const centerSeats = seats
+          .filter((s) => !s.isBooked && s.block === 'center' && s.rowIndex >= 5 && s.rowIndex <= 9)
+          .slice(0, groupSize);
+        const pickedSeats =
+          centerSeats.length >= groupSize
+            ? centerSeats
+            : seats.filter((s) => !s.isBooked).slice(0, groupSize);
+        if (pickedSeats.length === 0) continue;
+
+        const addonQuantities: Record<string, number> = item.includeSnacks
+          ? { 'salted-popcorn': 1 }
+          : {};
+        const promoCode = item.includeSnacks ? 'POPCORN50' : null;
+        const summary = calculateBookingSummary(pickedSeats, addonQuantities, promoCode);
+
+        const matchingCandidate = smartFallback.recommendations.find(
+          (c) => c.movieId === movie.id && c.venueId === venue.id && c.showtime === showtime,
+        );
+        const seatIds = pickedSeats.map((s) => s.id);
+        const addonsLabel = item.includeSnacks ? 'Classic Salted Popcorn × 1' : null;
+        const verifiedReason = `${movie.genre} in ${movie.format} (${movie.languages[0]}) at ₹${summary.total.toLocaleString('en-IN')}${addonsLabel ? ` with ${addonsLabel} & ${promoCode}` : ''}.`;
+        const verifiedSightline = `Center-block Row ${pickedSeats[0].row} (${seatIds.join(', ')}) aligns squarely with the acoustic & laser sweet spot.`;
+
+        validatedRecs.push({
+          id: `gem_${movie.id}_${venue.id}_${showtime.replace(/\s+/g, '')}`,
+          movieId: movie.id,
+          movieTitle: movie.title,
+          movieFormat: movie.format,
+          cityId: venue.cityId,
+          cityName: venue.cityName,
+          venueId: venue.id,
+          venueName: venue.shortName,
+          venueTier: venue.tierBadge,
+          dateId,
+          showtime: showtime as ShowtimeOption,
+          seatIds,
+          addonQuantities,
+          addonsLabel,
+          promoCode,
+          estimatedTotal: summary.total,
+          reason: matchingCandidate?.reason && addonsLabel === matchingCandidate.addonsLabel
+            ? `${movie.genre} in ${movie.format} (${movie.languages[0]}) — ${addonsLabel ? `${addonsLabel} + ${promoCode} at ` : ''}₹${summary.total.toLocaleString('en-IN')} total.`
+            : verifiedReason,
+          sightlineTip: verifiedSightline,
+        });
+      }
+
+      if (validatedRecs.length === 0) {
+        res.json(smartFallback);
+        return;
+      }
+
+      const verifiedPrices = validatedRecs.map((r) => `₹${r.estimatedTotal.toLocaleString('en-IN')}`);
+      const replyText = String(parsed.reply || smartFallback.reply)
+        .replace(/\$/g, '₹')
+        .slice(0, 260);
+      const replyHasStalePrice = /₹[\d,]+/.test(replyText) && !verifiedPrices.some((p) => replyText.includes(p));
+
+      res.json({
+        reply: replyHasStalePrice ? smartFallback.reply : replyText,
+        source: 'gemini',
+        recommendations: validatedRecs,
+      });
+    } catch {
+      res.json(smartFallback);
+    }
   });
 
   app.get('/api/analytics', (_req, res) => {
@@ -583,6 +899,7 @@ async function startServer() {
     const holdId =
       typeof body.holdId === 'string' && body.holdId.trim().length > 0 ? body.holdId.trim() : null;
     const rawPromo = typeof body.promoCode === 'string' ? body.promoCode.trim().slice(0, 32) : '';
+    const refundShieldEnabled = body.refundShieldEnabled === true;
     const useWallet = body.useWallet === true;
     const walletAmountRequested =
       typeof body.walletAmountRequested === 'number' && Number.isFinite(body.walletAmountRequested)
@@ -659,7 +976,12 @@ async function startServer() {
       return;
     }
 
-    const summary = calculateBookingSummary(selectedSeats, addonQuantities, promoCheck.code);
+    const summary = calculateBookingSummary(
+      selectedSeats,
+      addonQuantities,
+      promoCheck.code,
+      refundShieldEnabled,
+    );
     const walletCalc = computeWalletApplication(
       summary.total,
       store.walletBalance,
@@ -713,6 +1035,7 @@ async function startServer() {
         reclineMode,
         addonQuantities,
         promoCode: promoCheck.code,
+        refundShieldEnabled,
         guest,
         paymentMethod: 'CineVerse Cash Wallet',
         paymentDetailsLabel: `CineVerse Cash (₹${walletCalc.walletApplied})`,
@@ -806,6 +1129,7 @@ async function startServer() {
       reclineMode,
       addonQuantities,
       promoCode: promoCheck.code,
+      refundShieldEnabled,
       guest,
       paymentMethod: effectivePaymentMethod,
       paymentDetailsLabel: effectiveDetailsLabel,
@@ -934,6 +1258,7 @@ async function startServer() {
       reclineMode: order.reclineMode,
       addonQuantities: order.addonQuantities,
       promoCode: order.promoCode,
+      refundShieldEnabled: order.refundShieldEnabled,
       guest: order.guest,
       paymentMethod: order.paymentMethod,
       paymentDetailsLabel: order.paymentDetailsLabel,
@@ -1226,6 +1551,8 @@ async function startServer() {
       walletBalance: 0,
       walletTransactions: [],
       customMovies: [],
+      reviewsByMovie: {},
+      watchlistMovieIds: [],
     });
   });
 

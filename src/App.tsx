@@ -15,6 +15,7 @@ import {
 import {
   SeatConflictError,
   acquireSeatHold,
+  askAiConcierge,
   cancelBookingAndRefund,
   claimTicketTransfer,
   loadInitialBookingState,
@@ -25,12 +26,20 @@ import {
   releaseSeatHold,
   resetDemoSeatsPersistence,
   scanTicketAtGate,
+  submitMovieReview,
   syncUserBookingsFromCloud,
+  toggleMovieWatchlist,
   verifyAndCommitPayment,
   type PaymentOrderResponse,
   type SeatHoldSession,
 } from './lib/bookingApi';
-import type { CustomMovieInput, GateScanResult, WalletTransaction } from './utils/operations';
+import type { ConciergeRecommendation } from './utils/concierge';
+import type {
+  CustomMovieInput,
+  GateScanResult,
+  MovieReview,
+  WalletTransaction,
+} from './utils/operations';
 import {
   signInWithGoogleCloud,
   signOutFromCloud,
@@ -65,6 +74,7 @@ import { BoxOfficeView } from './components/BoxOfficeView';
 import { AdminResetModal } from './components/AdminResetModal';
 import { CancelRefundModal } from './components/CancelRefundModal';
 import { TransferTicketModal } from './components/TransferTicketModal';
+import { ConciergeDrawer } from './components/ConciergeDrawer';
 
 export default function App() {
   const [showDates, setShowDates] = useState<ShowDateOption[]>(() =>
@@ -101,6 +111,7 @@ export default function App() {
   const [addonQuantities, setAddonQuantities] = useState<Record<string, number>>({});
   const [promoCode, setPromoCode] = useState<string>('');
   const [promoError, setPromoError] = useState<string | null>(null);
+  const [refundShieldEnabled, setRefundShieldEnabled] = useState<boolean>(false);
   const [seatHold, setSeatHold] = useState<SeatHoldSession | null>(null);
   const [holdRemainingSeconds, setHoldRemainingSeconds] = useState<number | null>(null);
 
@@ -109,6 +120,8 @@ export default function App() {
   const [walletBalance, setWalletBalance] = useState<number>(0);
   const [walletTransactions, setWalletTransactions] = useState<WalletTransaction[]>([]);
   const [customMovies, setCustomMovies] = useState<MovieOption[]>([]);
+  const [reviewsByMovie, setReviewsByMovie] = useState<Record<string, MovieReview[]>>({});
+  const [watchlistMovieIds, setWatchlistMovieIds] = useState<string[]>([]);
   const [confirmedTicket, setConfirmedTicket] = useState<ConfirmedTicket | null>(null);
   const [cancelTargetTicket, setCancelTargetTicket] = useState<ConfirmedTicket | null>(null);
   const [transferTargetTicket, setTransferTargetTicket] = useState<ConfirmedTicket | null>(null);
@@ -117,6 +130,7 @@ export default function App() {
   const [isMyBookingsOpen, setIsMyBookingsOpen] = useState(false);
   const [isBoxOfficeOpen, setIsBoxOfficeOpen] = useState(false);
   const [isAdminResetOpen, setIsAdminResetOpen] = useState(false);
+  const [isConciergeOpen, setIsConciergeOpen] = useState(false);
   const [trailerMovie, setTrailerMovie] = useState<MovieOption | null>(null);
   const [cloudUser, setCloudUser] = useState<User | null>(null);
   const [paymentMode, setPaymentMode] = useState<'live' | 'sandbox'>('sandbox');
@@ -144,6 +158,8 @@ export default function App() {
       setWalletBalance(state.walletBalance);
       setWalletTransactions(state.walletTransactions);
       setCustomMovies(state.customMovies);
+      if (state.reviewsByMovie) setReviewsByMovie(state.reviewsByMovie);
+      if (state.watchlistMovieIds) setWatchlistMovieIds(state.watchlistMovieIds);
       if (state.bookings.length > 0) {
         setConfirmedTicket((prev) => prev ?? state.bookings[0]);
       }
@@ -289,8 +305,9 @@ export default function App() {
   );
 
   const checkoutSummary = useMemo(
-    () => calculateBookingSummary(selectedSeats, addonQuantities, promoCode),
-    [selectedSeats, addonQuantities, promoCode],
+    () =>
+      calculateBookingSummary(selectedSeats, addonQuantities, promoCode, refundShieldEnabled),
+    [selectedSeats, addonQuantities, promoCode, refundShieldEnabled],
   );
 
   // Manage automatic 10-minute seat hold lock when entering Checkout (Step 4)
@@ -582,6 +599,7 @@ export default function App() {
         reclineMode,
         addonQuantities,
         promoCode: checkoutSummary.promoCode || null,
+        refundShieldEnabled,
         useWallet: walletOptions?.useWallet ?? false,
         walletAmountRequested: walletOptions?.walletAmountRequested,
         holdId: seatHold?.holdId ?? null,
@@ -644,6 +662,7 @@ export default function App() {
       setAddonQuantities({});
       setPromoCode('');
       setPromoError(null);
+      setRefundShieldEnabled(false);
       setSeatHold(null);
       setHoldRemainingSeconds(null);
       setLimitWarning(false);
@@ -732,6 +751,8 @@ export default function App() {
     setWalletBalance(0);
     setWalletTransactions([]);
     setCustomMovies([]);
+    setReviewsByMovie({});
+    setWatchlistMovieIds([]);
     setConfirmedTicket(null);
     setCancelTargetTicket(null);
     setTransferTargetTicket(null);
@@ -740,9 +761,55 @@ export default function App() {
     setAddonQuantities({});
     setPromoCode('');
     setPromoError(null);
+    setRefundShieldEnabled(false);
     setLimitWarning(false);
     setBookingError(null);
   };
+
+  const handleToggleWatchlist = useCallback(async (movieId: string) => {
+    try {
+      const result = await toggleMovieWatchlist(movieId);
+      setWatchlistMovieIds(result.watchlistMovieIds);
+    } catch {
+      // Keep previous watchlist state if request fails
+    }
+  }, []);
+
+  const handleSubmitReview = useCallback(
+    async (params: {
+      movieId: string;
+      reviewerName: string;
+      rating: number;
+      comment: string;
+      bookingCode?: string;
+    }) => {
+      const result = await submitMovieReview(params);
+      setReviewsByMovie(result.reviewsByMovie);
+    },
+    [],
+  );
+
+  const handleApplyConciergeRecommendation = useCallback(
+    (rec: ConciergeRecommendation) => {
+      clearActiveHold();
+      setIsBoxOfficeOpen(false);
+      setSelectedCityId(rec.cityId);
+      setSelectedVenueId(rec.venueId);
+      setSelectedMovieId(rec.movieId);
+      const validShowtime = SHOWTIMES.find((s) => s === rec.showtime) ?? SHOWTIMES[0];
+      setSelectedShowtime(validShowtime);
+      setSelectedSeatIds(rec.seatIds);
+      const midSeat = rec.seatIds[Math.floor(rec.seatIds.length / 2)] ?? rec.seatIds[0];
+      if (midSeat) setPovSeatId(midSeat);
+      setAddonQuantities(rec.addonQuantities ?? {});
+      setPromoCode(rec.promoCode ?? '');
+      setPromoError(null);
+      setLimitWarning(false);
+      setBookingError(null);
+      setActiveStep('seat');
+    },
+    [clearActiveHold],
+  );
 
   const handleToggleCloudSignIn = async () => {
     try {
@@ -762,6 +829,7 @@ export default function App() {
     setAddonQuantities({});
     setPromoCode('');
     setPromoError(null);
+    setRefundShieldEnabled(false);
     setLimitWarning(false);
     setBookingError(null);
     setIsBoxOfficeOpen(false);
@@ -799,6 +867,7 @@ export default function App() {
         onSelectStep={handleSelectStep}
         onToggleBoxOffice={() => setIsBoxOfficeOpen((open) => !open)}
         onOpenMyBookings={() => setIsMyBookingsOpen(true)}
+        onOpenConcierge={() => setIsConciergeOpen(true)}
         onToggleCloudSignIn={handleToggleCloudSignIn}
       />
 
@@ -828,12 +897,15 @@ export default function App() {
           selectedDateId={selectedDateId}
           selectedShowtime={selectedShowtime}
           bookedExtraByShowtime={bookedExtraByShowtime}
+          reviewsByMovie={reviewsByMovie}
+          watchlistMovieIds={watchlistMovieIds}
           onSelectCity={handleSelectCity}
           onSelectVenue={handleSelectVenue}
           onSelectMovie={handleSelectMovie}
           onSelectDate={handleSelectDate}
           onSelectShowtime={handleSelectShowtime}
           onOpenTrailer={(movie) => setTrailerMovie(movie)}
+          onToggleWatchlist={handleToggleWatchlist}
           onContinueToSeats={() => setActiveStep('seat')}
         />
       )}
@@ -919,6 +991,7 @@ export default function App() {
           addonQuantities={addonQuantities}
           promoCode={promoCode}
           promoError={promoError}
+          refundShieldEnabled={refundShieldEnabled}
           holdRemainingSeconds={holdRemainingSeconds}
           summary={checkoutSummary}
           walletBalance={walletBalance}
@@ -928,6 +1001,7 @@ export default function App() {
           bookingError={bookingError}
           onChangeAddonQty={handleChangeAddonQty}
           onApplyPromoCode={handleApplyPromoCode}
+          onToggleRefundShield={setRefundShieldEnabled}
           onRemoveSeat={handleToggleSeat}
           onPreviewSeatView={handleContinueToSeatView}
           onBackToSeats={() => setActiveStep('seat')}
@@ -993,12 +1067,26 @@ export default function App() {
 
       <TrailerModal
         movie={trailerMovie}
+        reviews={trailerMovie ? (reviewsByMovie[trailerMovie.id] ?? []) : []}
+        isWatchlisted={trailerMovie ? watchlistMovieIds.includes(trailerMovie.id) : false}
+        bookings={bookingsHistory}
         onClose={() => setTrailerMovie(null)}
         onSelectAndBook={(movieId) => {
           handleSelectMovie(movieId);
           setIsBoxOfficeOpen(false);
           setActiveStep('seat');
         }}
+        onToggleWatchlist={handleToggleWatchlist}
+        onSubmitReview={handleSubmitReview}
+      />
+
+      <ConciergeDrawer
+        isOpen={isConciergeOpen}
+        cityId={selectedCityId}
+        dateId={selectedDateId}
+        onClose={() => setIsConciergeOpen(false)}
+        onAsk={askAiConcierge}
+        onApplyRecommendation={handleApplyConciergeRecommendation}
       />
 
       <AdminResetModal

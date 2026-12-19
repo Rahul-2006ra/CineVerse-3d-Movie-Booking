@@ -22,8 +22,31 @@ export interface RefundBreakdown {
   promoDiscount: number;
   convenienceFeeRetained: number;
   gstRetained: number;
+  refundShieldEnabled?: boolean;
+  refundShieldFee?: number;
   totalPaid: number;
   refundableAmount: number;
+}
+
+export interface MovieReview {
+  id: string;
+  movieId: string;
+  reviewerName: string;
+  rating: number; // 1 to 5
+  comment: string;
+  isVerifiedBuyer: boolean;
+  bookingCode?: string;
+  createdAt: string;
+}
+
+export interface SplitBillBreakdown {
+  peopleCount: number;
+  totalAmount: number;
+  baseShare: number;
+  shares: { label: string; amount: number }[];
+  ticketsPerPerson: number;
+  addonsPerPerson: number;
+  feesPerPerson: number;
 }
 
 export interface CancellationEligibility {
@@ -170,7 +193,14 @@ export function checkCancellationEligibility(
 export function calculateRefundBreakdown(
   summary: Pick<
     BookingSummary,
-    'ticketSubtotal' | 'addonsSubtotal' | 'promoDiscount' | 'convenienceFee' | 'gstAmount' | 'total'
+    | 'ticketSubtotal'
+    | 'addonsSubtotal'
+    | 'promoDiscount'
+    | 'convenienceFee'
+    | 'gstAmount'
+    | 'refundShieldEnabled'
+    | 'refundShieldFee'
+    | 'total'
   >,
 ): RefundBreakdown {
   const ticketSubtotal = Math.max(0, Math.round(summary.ticketSubtotal || 0));
@@ -178,7 +208,23 @@ export function calculateRefundBreakdown(
   const promoDiscount = Math.max(0, Math.round(summary.promoDiscount || 0));
   const convenienceFeeRetained = Math.max(0, Math.round(summary.convenienceFee || 0));
   const gstRetained = Math.max(0, Math.round(summary.gstAmount || 0));
+  const refundShieldEnabled = Boolean(summary.refundShieldEnabled);
+  const refundShieldFee = Math.max(0, Math.round(summary.refundShieldFee || 0));
   const totalPaid = Math.max(0, Math.round(summary.total || 0));
+
+  if (refundShieldEnabled) {
+    return {
+      ticketSubtotal,
+      addonsSubtotal,
+      promoDiscount,
+      convenienceFeeRetained: 0,
+      gstRetained: 0,
+      refundShieldEnabled: true,
+      refundShieldFee,
+      totalPaid,
+      refundableAmount: totalPaid,
+    };
+  }
 
   const subtotalAfterPromo = Math.max(0, ticketSubtotal + addonsSubtotal - promoDiscount);
   const feeDeductedTotal = Math.max(0, totalPaid - convenienceFeeRetained - gstRetained);
@@ -190,6 +236,8 @@ export function calculateRefundBreakdown(
     promoDiscount,
     convenienceFeeRetained,
     gstRetained,
+    refundShieldEnabled: false,
+    refundShieldFee: 0,
     totalPaid,
     refundableAmount,
   };
@@ -391,4 +439,113 @@ export function validateTransferClaimRecipient(guest: GuestDetails): Record<stri
     errors.phone = 'Enter a valid 10-digit recipient mobile number.';
   }
   return errors;
+}
+
+/**
+ * Computes an exact rupee-reconciled per-person split bill across 2..8 friends.
+ * Any remainder from rounding is assigned +₹1 to the earliest shares so the sum matches total paid.
+ */
+export function calculateSplitBill(
+  summary: Pick<
+    BookingSummary,
+    'ticketSubtotal' | 'addonsSubtotal' | 'convenienceFee' | 'gstAmount' | 'refundShieldFee' | 'total'
+  >,
+  requestedPeople: number,
+): SplitBillBreakdown {
+  const peopleCount = Math.max(2, Math.min(8, Math.round(requestedPeople || 2)));
+  const totalAmount = Math.max(0, Math.round(summary.total || 0));
+  const baseShare = Math.floor(totalAmount / peopleCount);
+  const remainder = totalAmount - baseShare * peopleCount;
+
+  const shares = Array.from({ length: peopleCount }, (_, idx) => ({
+    label: idx === 0 ? 'You' : `Friend ${idx}`,
+    amount: baseShare + (idx < remainder ? 1 : 0),
+  }));
+
+  return {
+    peopleCount,
+    totalAmount,
+    baseShare,
+    shares,
+    ticketsPerPerson: Math.round((summary.ticketSubtotal || 0) / peopleCount),
+    addonsPerPerson: Math.round((summary.addonsSubtotal || 0) / peopleCount),
+    feesPerPerson: Math.round(
+      ((summary.convenienceFee || 0) + (summary.gstAmount || 0) + (summary.refundShieldFee || 0)) /
+        peopleCount,
+    ),
+  };
+}
+
+/**
+ * Builds a clean WhatsApp invite message containing the itemized per-person ₹ split.
+ */
+export function buildWhatsappSplitMessage(
+  ticket: Pick<
+    ConfirmedTicket,
+    'bookingCode' | 'movieTitle' | 'venueName' | 'dateLabel' | 'showtime' | 'seats' | 'summary'
+  >,
+  split: SplitBillBreakdown,
+): string {
+  const perPersonRange =
+    split.shares[0]?.amount === split.shares[split.shares.length - 1]?.amount
+      ? `₹${split.shares[0].amount.toLocaleString('en-IN')}`
+      : `₹${split.baseShare.toLocaleString('en-IN')}–₹${(split.baseShare + 1).toLocaleString('en-IN')}`;
+
+  return [
+    `🎬 CineVerse 3D Movie Plan — Split Bill (${split.peopleCount} ways)`,
+    `Movie: ${ticket.movieTitle}`,
+    `Venue: ${ticket.venueName}`,
+    `Show: ${ticket.dateLabel} · ${ticket.showtime}`,
+    `Seats: ${ticket.seats.map((s) => s.id).join(', ')}`,
+    `Breakdown: Tickets ₹${Math.round(ticket.summary.ticketSubtotal).toLocaleString('en-IN')} + F&B ₹${Math.round(ticket.summary.addonsSubtotal).toLocaleString('en-IN')} + Fee/Tax ₹${Math.round((ticket.summary.convenienceFee || 0) + (ticket.summary.gstAmount || 0) + (ticket.summary.refundShieldFee || 0)).toLocaleString('en-IN')}${ticket.summary.promoDiscount > 0 ? ` - Offer ₹${Math.round(ticket.summary.promoDiscount).toLocaleString('en-IN')}` : ''}`,
+    `Total Paid: ₹${split.totalAmount.toLocaleString('en-IN')}`,
+    `Your Share: ${perPersonRange} per person`,
+    `Ref: ${ticket.bookingCode}`,
+  ].join('\n');
+}
+
+/**
+ * Validates a user-submitted movie rating and review comment.
+ */
+export function validateMovieReviewInput(input: {
+  reviewerName: string;
+  rating: number;
+  comment: string;
+}): { ok: boolean; error: string | null } {
+  const name = (input.reviewerName || '').trim();
+  const comment = (input.comment || '').trim();
+  const rating = Math.round(Number(input.rating));
+  if (name.length < 2) {
+    return { ok: false, error: 'Enter your name (at least 2 characters).' };
+  }
+  if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+    return { ok: false, error: 'Choose a star rating from 1 to 5.' };
+  }
+  if (comment.length < 5) {
+    return { ok: false, error: 'Write at least a short review (5+ characters).' };
+  }
+  if (comment.length > 300) {
+    return { ok: false, error: 'Keep your review under 300 characters.' };
+  }
+  return { ok: true, error: null };
+}
+
+/**
+ * Computes average rating summary for a list of reviews.
+ */
+export function calculateReviewSummary(reviews: MovieReview[]): {
+  count: number;
+  averageRating: number;
+  verifiedCount: number;
+} {
+  if (!reviews || reviews.length === 0) {
+    return { count: 0, averageRating: 0, verifiedCount: 0 };
+  }
+  const sum = reviews.reduce((acc, r) => acc + r.rating, 0);
+  const verifiedCount = reviews.filter((r) => r.isVerifiedBuyer).length;
+  return {
+    count: reviews.length,
+    averageRating: Number((sum / reviews.length).toFixed(1)),
+    verifiedCount,
+  };
 }

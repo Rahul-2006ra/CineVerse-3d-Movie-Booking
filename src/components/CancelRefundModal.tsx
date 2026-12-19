@@ -108,9 +108,16 @@ export function CancelRefundModal({
 
               {/* Refund Breakdown */}
               <div className="rounded-xl border border-white/10 bg-[#090d16] p-4 space-y-2 text-xs">
-                <h3 className="font-display text-sm font-semibold text-white">
-                  Refund Breakdown (₹)
-                </h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-display text-sm font-semibold text-white">
+                    Refund Breakdown (₹)
+                  </h3>
+                  {breakdown.refundShieldEnabled && (
+                    <span className="rounded border border-cyan-400/45 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                      Refund Shield · 100%
+                    </span>
+                  )}
+                </div>
                 <div className="flex justify-between text-slate-300">
                   <span>Ticket Subtotal ({ticket.seats.length} seats)</span>
                   <span className="font-mono tabular-nums">
@@ -131,18 +138,27 @@ export function CancelRefundModal({
                     </span>
                   </div>
                 )}
-                <div className="flex justify-between text-rose-300">
-                  <span>Retained Platform Convenience Fee</span>
-                  <span className="font-mono tabular-nums">
-                    -{formatCurrency(breakdown.convenienceFeeRetained)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-rose-300">
-                  <span>Retained GST on Convenience Fee</span>
-                  <span className="font-mono tabular-nums">
-                    -{formatCurrency(breakdown.gstRetained)}
-                  </span>
-                </div>
+                {breakdown.refundShieldEnabled ? (
+                  <div className="flex justify-between font-medium text-emerald-300">
+                    <span>Convenience Fee, GST &amp; Shield Waived</span>
+                    <span className="font-mono tabular-nums">₹0 deducted</span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex justify-between text-rose-300">
+                      <span>Retained Platform Convenience Fee</span>
+                      <span className="font-mono tabular-nums">
+                        -{formatCurrency(breakdown.convenienceFeeRetained)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-rose-300">
+                      <span>Retained GST on Convenience Fee</span>
+                      <span className="font-mono tabular-nums">
+                        -{formatCurrency(breakdown.gstRetained)}
+                      </span>
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-between border-t border-white/10 pt-2.5 text-sm font-bold text-white">
                   <span>Eligible Refund Amount</span>
                   <span

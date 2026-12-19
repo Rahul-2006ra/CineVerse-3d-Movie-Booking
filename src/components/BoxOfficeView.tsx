@@ -11,17 +11,23 @@ import {
   PlusCircle,
   Receipt,
   ScanLine,
+  ShieldCheck,
   Ticket,
   TrendingUp,
 } from 'lucide-react';
 import type { MovieOption } from '../data/movies';
-import { calculateBoxOfficeAnalytics, type RevenueBreakdownItem } from '../utils/analytics';
+import {
+  PLATFORM_TICKET_COMMISSION_RATE,
+  THEATER_FNB_SHARE_RATE,
+  calculateBoxOfficeAnalytics,
+  type RevenueBreakdownItem,
+} from '../utils/analytics';
 import type { CustomMovieInput, GateScanResult } from '../utils/operations';
 import { formatCurrency, type ConfirmedTicket } from '../utils/seating';
 import { GateScannerPanel } from './GateScannerPanel';
 import { ProgramMoviePanel } from './ProgramMoviePanel';
 
-type OpsTabId = 'analytics' | 'scanner' | 'program';
+type OpsTabId = 'analytics' | 'settlement' | 'scanner' | 'program';
 
 interface BoxOfficeViewProps {
   bookings: ConfirmedTicket[];
@@ -162,6 +168,7 @@ export function BoxOfficeView({
 
   const tabs: { id: OpsTabId; label: string; icon: typeof BarChart3 }[] = [
     { id: 'analytics', label: 'Revenue Analytics', icon: BarChart3 },
+    { id: 'settlement', label: 'Settlement & GST', icon: Receipt },
     { id: 'scanner', label: 'Gate Scanner (Staff)', icon: ScanLine },
     { id: 'program', label: 'Program Show / Movie', icon: PlusCircle },
   ];
@@ -237,6 +244,152 @@ export function BoxOfficeView({
             onPublishMovie={onPublishMovie}
             onJumpToMovie={onJumpToMovie}
           />
+        )}
+
+        {activeTab === 'settlement' && (
+          <div className="space-y-5" data-testid="settlement-gst-panel">
+            <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="rounded-xl border border-cyan-400/25 bg-[#0d121d] p-4">
+                <span className="text-[11px] font-medium text-slate-400">Gross Ticket Revenue</span>
+                <p
+                  data-testid="settlement-gross-ticket"
+                  className="mt-1.5 font-mono text-xl font-bold text-cyan-300 tabular-nums"
+                >
+                  {formatCurrency(analytics.grossTicketSales)}
+                </p>
+                <p className="mt-1 text-[10px] text-slate-500">
+                  Less {Math.round(PLATFORM_TICKET_COMMISSION_RATE * 100)}% commission:{' '}
+                  -{formatCurrency(analytics.platformTicketCommission)}
+                </p>
+              </div>
+              <div className="rounded-xl border border-amber-400/25 bg-[#0d121d] p-4">
+                <span className="text-[11px] font-medium text-slate-400">
+                  F&amp;B Theater Share ({Math.round(THEATER_FNB_SHARE_RATE * 100)}%)
+                </span>
+                <p
+                  data-testid="settlement-fnb-share"
+                  className="mt-1.5 font-mono text-xl font-bold text-amber-300 tabular-nums"
+                >
+                  {formatCurrency(analytics.fnbTheaterShare)}
+                </p>
+                <p className="mt-1 text-[10px] text-slate-500">
+                  Gross F&amp;B: {formatCurrency(analytics.fnbRevenue)}
+                </p>
+              </div>
+              <div className="rounded-xl border border-violet-400/25 bg-[#0d121d] p-4">
+                <span className="text-[11px] font-medium text-slate-400">
+                  Convenience Fee Earnings
+                </span>
+                <p
+                  data-testid="settlement-conv-fee"
+                  className="mt-1.5 font-mono text-xl font-bold text-violet-300 tabular-nums"
+                >
+                  {formatCurrency(analytics.platformConvenienceFees)}
+                </p>
+                <p className="mt-1 text-[10px] text-slate-500">
+                  18% GST collected: {formatCurrency(analytics.gstCollected)}
+                </p>
+              </div>
+              <div className="rounded-xl border border-sky-400/25 bg-[#0d121d] p-4">
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
+                  <ShieldCheck className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                  Refund Shield Revenue
+                </span>
+                <p
+                  data-testid="settlement-refund-shield"
+                  className="mt-1.5 font-mono text-xl font-bold text-sky-300 tabular-nums"
+                >
+                  {formatCurrency(analytics.refundShieldRevenue)}
+                </p>
+                <p className="mt-1 text-[10px] text-slate-500">
+                  Active shield-protected orders
+                </p>
+              </div>
+              <div className="rounded-xl border border-emerald-400/35 bg-emerald-500/10 p-4">
+                <span className="text-[11px] font-semibold text-emerald-200">
+                  Net Theater Payout (₹)
+                </span>
+                <p
+                  data-testid="settlement-net-payout"
+                  className="mt-1.5 font-mono text-xl font-bold text-emerald-300 tabular-nums"
+                >
+                  {formatCurrency(analytics.netTheaterPayout)}
+                </p>
+                <p className="mt-1 text-[10px] text-emerald-300/80">
+                  Ticket net + F&amp;B share
+                </p>
+              </div>
+            </section>
+
+            <section className="overflow-hidden rounded-xl border border-white/10 bg-[#0d121d]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-5 py-3.5">
+                <div>
+                  <h2 className="font-display text-sm font-semibold text-white">
+                    Partner Theater Settlement &amp; GST Ledger
+                  </h2>
+                  <p className="text-[11px] text-slate-400">
+                    Reconciles ticket payout (95%), F&amp;B counter share (90%), platform fees, Refund Shield, and 18% GST on convenience fees.
+                  </p>
+                </div>
+                <span className="rounded border border-white/10 bg-white/5 px-2 py-0.5 font-mono text-[10px] text-slate-300">
+                  {analytics.venueSettlements.length} venues
+                </span>
+              </div>
+
+              {analytics.venueSettlements.length === 0 ? (
+                <p className="px-5 py-8 text-center text-xs text-slate-400">
+                  No settlement activity yet. Complete a booking to calculate live theater payouts and GST liabilities.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-white/10 bg-[#090d16] text-[11px] uppercase tracking-wider text-slate-400">
+                      <tr>
+                        <th className="px-4 py-2.5">Partner Venue</th>
+                        <th className="px-4 py-2.5 text-right">Active Seats</th>
+                        <th className="px-4 py-2.5 text-right">Gross Tickets</th>
+                        <th className="px-4 py-2.5 text-right">F&amp;B Share</th>
+                        <th className="px-4 py-2.5 text-right">Platform Fee</th>
+                        <th className="px-4 py-2.5 text-right">Refund Shield</th>
+                        <th className="px-4 py-2.5 text-right">GST (18%)</th>
+                        <th className="px-4 py-2.5 text-right">Net Payout</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.06]">
+                      {analytics.venueSettlements.map((row) => (
+                        <tr key={row.venueName} className="hover:bg-white/[0.02]">
+                          <td className="whitespace-nowrap px-4 py-2.5 font-medium text-white">
+                            {row.venueName}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                            {row.activeSeats}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono tabular-nums text-cyan-200">
+                            {formatCurrency(row.grossTicketRevenue)}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono tabular-nums text-amber-200">
+                            {formatCurrency(row.fnbTheaterShare)}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono tabular-nums text-violet-200">
+                            {formatCurrency(row.platformConvenienceFee)}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono tabular-nums text-sky-200">
+                            {formatCurrency(row.refundShieldRevenue)}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono tabular-nums text-slate-300">
+                            {formatCurrency(row.gstCollected)}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono font-bold tabular-nums text-emerald-300">
+                            {formatCurrency(row.netTheaterPayout)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
         )}
 
         {activeTab === 'analytics' && (

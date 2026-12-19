@@ -30,6 +30,7 @@ import {
   CONVENIENCE_FEE_PER_TICKET_INR,
   FOOD_ADDONS,
   PROMO_CODES,
+  REFUND_SHIELD_PER_TICKET_INR,
   formatCurrency,
   resolveAddonSelections,
   validateGuestForm,
@@ -58,6 +59,7 @@ interface PreviewCheckoutViewProps {
   addonQuantities: Record<string, number>;
   promoCode: string;
   promoError: string | null;
+  refundShieldEnabled: boolean;
   holdRemainingSeconds: number | null;
   summary: BookingSummary;
   walletBalance: number;
@@ -67,6 +69,7 @@ interface PreviewCheckoutViewProps {
   bookingError: string | null;
   onChangeAddonQty: (addonId: string, delta: number) => void;
   onApplyPromoCode: (code: string) => void;
+  onToggleRefundShield: (enabled: boolean) => void;
   onRemoveSeat: (seat: SeatData) => void;
   onPreviewSeatView: () => void;
   onBackToSeats: () => void;
@@ -150,6 +153,7 @@ export function PreviewCheckoutView({
   addonQuantities,
   promoCode,
   promoError,
+  refundShieldEnabled,
   holdRemainingSeconds,
   summary,
   walletBalance,
@@ -159,6 +163,7 @@ export function PreviewCheckoutView({
   bookingError,
   onChangeAddonQty,
   onApplyPromoCode,
+  onToggleRefundShield,
   onRemoveSeat,
   onPreviewSeatView,
   onBackToSeats,
@@ -623,7 +628,46 @@ export function PreviewCheckoutView({
               aria-label="Bill Breakdown and Payment"
               className="rounded-xl border border-white/10 bg-[#0d121d] p-5 space-y-5"
             >
-              {/* Promo Code Input & Quick-Apply Chips */}
+              {/* CineVerse Refund Shield (+₹49/ticket) */}
+              <div
+                className={`rounded-xl border p-3.5 transition-colors ${
+                  refundShieldEnabled
+                    ? 'border-cyan-400/55 bg-cyan-500/12'
+                    : 'border-white/12 bg-[#090d16]'
+                }`}
+              >
+                <label className="flex cursor-pointer items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      data-testid="refund-shield-checkbox"
+                      checked={refundShieldEnabled}
+                      onChange={(e) => onToggleRefundShield(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 accent-cyan-500"
+                    />
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <ShieldCheck className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+                        <span className="text-xs font-bold text-white">
+                          CineVerse Refund Shield
+                        </span>
+                        <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                          100% Instant Refund
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-snug text-slate-400">
+                        Cancel up to 30 mins before showtime with zero convenience fee or GST
+                        deductions.
+                      </p>
+                    </div>
+                  </div>
+                  <span className="shrink-0 font-mono text-xs font-bold text-cyan-300 tabular-nums">
+                    +{formatCurrency(REFUND_SHIELD_PER_TICKET_INR * selectedSeats.length)}
+                  </span>
+                </label>
+              </div>
+
+              {/* Bank, UPI & Promo Offer Selector */}
               <div className="border-t border-white/10 pt-4 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <label
@@ -631,7 +675,7 @@ export function PreviewCheckoutView({
                     className="flex items-center gap-1.5 text-xs font-semibold text-slate-300"
                   >
                     <Tag className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-                    <span>Promo Code</span>
+                    <span>Bank, UPI &amp; Promo Offers</span>
                   </label>
                   {summary.promoCode && (
                     <button
@@ -654,7 +698,7 @@ export function PreviewCheckoutView({
                     type="text"
                     value={promoDraft}
                     onChange={(e) => setPromoDraft(e.target.value.toUpperCase())}
-                    placeholder="WELCOME100 or POPCORN50"
+                    placeholder="HDFC15, RUPAY50, WELCOME100"
                     className="flex-1 rounded-lg border border-white/15 bg-[#090d16] px-3 py-2 font-mono text-xs uppercase text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
                   />
                   <button
@@ -667,7 +711,7 @@ export function PreviewCheckoutView({
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="grid gap-1.5 sm:grid-cols-2">
                   {PROMO_CODES.map((rule) => {
                     const active = summary.promoCode === rule.code;
                     return (
@@ -679,13 +723,19 @@ export function PreviewCheckoutView({
                           setPromoDraft(rule.code);
                           onApplyPromoCode(rule.code);
                         }}
-                        className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
+                        className={`flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left text-[10px] transition-colors ${
                           active
-                            ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
-                            : 'border-white/10 bg-[#090d16] text-slate-400 hover:border-amber-400/40 hover:text-amber-200'
+                            ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
+                            : 'border-white/10 bg-[#090d16] text-slate-300 hover:border-amber-400/40 hover:text-amber-100'
                         }`}
                       >
-                        <span className="font-mono font-bold">{rule.code}</span> · {rule.title}
+                        <div className="flex w-full items-center justify-between gap-1">
+                          <span className="font-mono font-bold text-white">{rule.code}</span>
+                          <span className="rounded bg-white/10 px-1 py-0.5 text-[9px] font-medium text-amber-200">
+                            {rule.offerTag}
+                          </span>
+                        </div>
+                        <span className="mt-0.5 text-slate-400">{rule.title}</span>
                       </button>
                     );
                   })}
@@ -757,6 +807,20 @@ export function PreviewCheckoutView({
                       {formatCurrency(summary.gstAmount)}
                     </span>
                   </div>
+                  {(summary.refundShieldFee ?? 0) > 0 && (
+                    <div
+                      data-testid="bill-refund-shield"
+                      className="flex justify-between font-medium text-cyan-300"
+                    >
+                      <span>
+                        Refund Shield ({formatCurrency(REFUND_SHIELD_PER_TICKET_INR)} ×{' '}
+                        {summary.count})
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        {formatCurrency(summary.refundShieldFee ?? 0)}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between border-t border-white/10 pt-3 text-base font-bold text-white">
                     <span>Grand Total Payable</span>
                     <span
