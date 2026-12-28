@@ -28,8 +28,8 @@ interface InstancedSeatsProps {
 
 // Clear semantic color states
 const COLOR_AVAILABLE_STD = new THREE.Color('#4B5E78');
-const COLOR_AVAILABLE_REC = new THREE.Color('#5A6E8A');
-const COLOR_BOOKED = new THREE.Color('#461A24');
+const COLOR_AVAILABLE_REC = new THREE.Color('#8C6D3F');
+const COLOR_BOOKED = new THREE.Color('#541B29');
 const COLOR_SELECTED = new THREE.Color('#06B6D4');
 const COLOR_FOCUSED = new THREE.Color('#38BDF8');
 const COLOR_HOVERED = new THREE.Color('#F59E0B');

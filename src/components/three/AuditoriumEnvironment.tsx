@@ -60,6 +60,10 @@ export function AuditoriumEnvironment({
     const doorFrameGeo = new THREE.BoxGeometry(0.18, 2.7, 1.45);
     const exitSignGeo = new THREE.BoxGeometry(0.12, 0.24, 0.72);
     const baffleGeo = new THREE.BoxGeometry(19.0, 0.32, 0.22);
+    const rowPlaqueGeo = new THREE.PlaneGeometry(0.46, 0.32);
+    const speakerPodGeo = new THREE.BoxGeometry(0.32, 0.52, 0.42);
+    const speakerGrilleGeo = new THREE.BoxGeometry(0.06, 0.42, 0.32);
+    const atmosBarGeo = new THREE.BoxGeometry(0.44, 0.2, 1.3);
     const beamGeo = new THREE.ConeGeometry(7.2, 27.2, 28, 1, true);
 
     return {
@@ -77,6 +81,10 @@ export function AuditoriumEnvironment({
       doorFrameGeo,
       exitSignGeo,
       baffleGeo,
+      rowPlaqueGeo,
+      speakerPodGeo,
+      speakerGrilleGeo,
+      atmosBarGeo,
       beamGeo,
     };
   }, []);
@@ -87,6 +95,11 @@ export function AuditoriumEnvironment({
       color: '#111622',
       roughness: 0.92,
       metalness: 0.04,
+    });
+    const reclinerCarpetMat = new THREE.MeshStandardMaterial({
+      color: '#1d1620',
+      roughness: 0.86,
+      metalness: 0.08,
     });
     const stageMat = new THREE.MeshStandardMaterial({
       color: '#0c101a',
@@ -131,11 +144,27 @@ export function AuditoriumEnvironment({
       emissiveIntensity: 1.5,
       roughness: 0.3,
     });
+    const ledGoldMat = new THREE.MeshStandardMaterial({
+      color: '#fbbf24',
+      emissive: '#f59e0b',
+      emissiveIntensity: 1.25,
+      roughness: 0.28,
+    });
     const ledStepSoftMat = new THREE.MeshStandardMaterial({
       color: '#92400e',
       emissive: '#d97706',
       emissiveIntensity: 0.42,
       roughness: 0.4,
+    });
+    const speakerMat = new THREE.MeshStandardMaterial({
+      color: '#0f141e',
+      roughness: 0.45,
+      metalness: 0.55,
+    });
+    const speakerGrilleMat = new THREE.MeshStandardMaterial({
+      color: '#253046',
+      roughness: 0.65,
+      metalness: 0.35,
     });
     const doorMat = new THREE.MeshStandardMaterial({
       color: '#181e2c',
@@ -151,6 +180,7 @@ export function AuditoriumEnvironment({
 
     return {
       carpetMat,
+      reclinerCarpetMat,
       stageMat,
       wallMat,
       ribMat,
@@ -159,7 +189,10 @@ export function AuditoriumEnvironment({
       sconceWarmGlowMat,
       screenFrameMat,
       ledAmberMat,
+      ledGoldMat,
       ledStepSoftMat,
+      speakerMat,
+      speakerGrilleMat,
       doorMat,
       exitMat,
     };
@@ -239,13 +272,47 @@ export function AuditoriumEnvironment({
     };
   }, [screenTexture]);
 
+  // Illuminated aisle row plaque materials (A-L) generated once and cleanly disposed
+  const rowPlaqueMaterials = useMemo(() => {
+    return AUDITORIUM_ROWS.map((row, idx) => {
+      const isRecliner = idx >= 10;
+      const canvas = document.createElement('canvas');
+      canvas.width = 96;
+      canvas.height = 64;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = isRecliner ? '#241a0d' : '#0b1220';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = isRecliner ? '#fbbf24' : '#38bdf8';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(4, 4, canvas.width - 8, canvas.height - 8);
+        ctx.fillStyle = isRecliner ? '#fde68a' : '#e2e8f0';
+        ctx.font = '800 38px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(row, canvas.width / 2, canvas.height / 2 + 2);
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        toneMapped: false,
+      });
+      return { tex, mat };
+    });
+  }, []);
+
   // Clean disposal of static geometries and materials on unmount
   useEffect(() => {
     return () => {
       Object.values(geometries).forEach((g) => g.dispose());
       Object.values(materials).forEach((m) => m.dispose());
+      rowPlaqueMaterials.forEach(({ tex, mat }) => {
+        tex.dispose();
+        mat.dispose();
+      });
     };
-  }, [geometries, materials]);
+  }, [geometries, materials, rowPlaqueMaterials]);
 
   // Precompute stadium riser positions for rows A-L
   const tiers = useMemo(() => {
@@ -276,6 +343,9 @@ export function AuditoriumEnvironment({
     () => [-9.5, -6.5, -3.5, -0.5, 2.5, 5.5, 8.5],
     [],
   );
+
+  const surroundSpeakerZPositions = useMemo(() => [-5.5, -0.5, 4.5, 9.5], []);
+  const atmosSpeakerZPositions = useMemo(() => [-5.0, 0.2, 5.4], []);
 
   return (
     <group>
@@ -348,19 +418,19 @@ export function AuditoriumEnvironment({
         <planeGeometry args={[22, 32]} />
       </mesh>
 
-      {/* Stepped Stadium Risers A–L + Warm LED Step/Aisle Accent Strips */}
+      {/* Stepped Stadium Risers A–L + Warm LED Step/Aisle Accent Strips & Row Plaques */}
       {tiers.map((tier) => (
         <group key={tier.row}>
           <mesh
             geometry={tier.isRecliner ? geometries.reclinerRiserGeo : geometries.riserGeo}
-            material={materials.carpetMat}
+            material={tier.isRecliner ? materials.reclinerCarpetMat : materials.carpetMat}
             position={[0, tier.meshY, tier.centerZ]}
             receiveShadow={!IS_SOFTWARE_GL}
           />
-          {/* Subtle warm LED row-edge step indicator */}
+          {/* Subtle warm LED row-edge step indicator (richer gold trim on VIP recliner rows K–L) */}
           <mesh
             geometry={geometries.rowEdgeLedGeo}
-            material={materials.ledStepSoftMat}
+            material={tier.isRecliner ? materials.ledGoldMat : materials.ledStepSoftMat}
             position={[0, tier.floorY + 0.012, tier.centerZ - (tier.isRecliner ? 0.76 : 0.59)]}
           />
           {/* Left & Right Aisle Stairway LED Runner Strips */}
@@ -373,6 +443,19 @@ export function AuditoriumEnvironment({
             geometry={geometries.aisleStripGeo}
             material={materials.ledAmberMat}
             position={[4.14, tier.floorY + 0.015, tier.centerZ]}
+          />
+          {/* Luminous Aisle Row Marker Plaques (visible from Overview, Balcony & Seat maps) */}
+          <mesh
+            geometry={geometries.rowPlaqueGeo}
+            material={rowPlaqueMaterials[tier.idx].mat}
+            position={[-4.14, tier.floorY + 0.032, tier.centerZ]}
+            rotation={[-Math.PI / 2, 0, 0]}
+          />
+          <mesh
+            geometry={geometries.rowPlaqueGeo}
+            material={rowPlaqueMaterials[tier.idx].mat}
+            position={[4.14, tier.floorY + 0.032, tier.centerZ]}
+            rotation={[-Math.PI / 2, 0, 0]}
           />
         </group>
       ))}
@@ -456,6 +539,28 @@ export function AuditoriumEnvironment({
         </group>
       ))}
 
+      {/* Side Surround Speaker Pods (Dolby Atmos Perimeter Array) */}
+      {surroundSpeakerZPositions.map((zPos) => (
+        <group key={`spk-${zPos}`}>
+          <group position={[-9.42, 7.2, zPos]} rotation={[0, 0, -0.18]}>
+            <mesh geometry={geometries.speakerPodGeo} material={materials.speakerMat} />
+            <mesh
+              geometry={geometries.speakerGrilleGeo}
+              material={materials.speakerGrilleMat}
+              position={[0.16, 0, 0]}
+            />
+          </group>
+          <group position={[9.42, 7.2, zPos]} rotation={[0, 0, 0.18]}>
+            <mesh geometry={geometries.speakerPodGeo} material={materials.speakerMat} />
+            <mesh
+              geometry={geometries.speakerGrilleGeo}
+              material={materials.speakerGrilleMat}
+              position={[-0.16, 0, 0]}
+            />
+          </group>
+        </group>
+      ))}
+
       {/* Ceiling Acoustic Baffles */}
       {ceilingBaffleZPositions.map((zPos) => (
         <mesh
@@ -464,6 +569,22 @@ export function AuditoriumEnvironment({
           material={materials.ribMat}
           position={[0, 11.0, zPos]}
         />
+      ))}
+
+      {/* Overhead Dolby Atmos Ceiling Speaker Bars */}
+      {atmosSpeakerZPositions.map((zPos) => (
+        <group key={`atmos-${zPos}`}>
+          <mesh
+            geometry={geometries.atmosBarGeo}
+            material={materials.speakerMat}
+            position={[-3.8, 10.72, zPos]}
+          />
+          <mesh
+            geometry={geometries.atmosBarGeo}
+            material={materials.speakerMat}
+            position={[3.8, 10.72, zPos]}
+          />
+        </group>
       ))}
 
       {/* Side Entry Doors & Illuminated Exit Signs (Front Left/Right & Rear Left/Right) */}

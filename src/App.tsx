@@ -135,7 +135,7 @@ export default function App() {
   const [cloudUser, setCloudUser] = useState<User | null>(null);
   const [paymentMode, setPaymentMode] = useState<'live' | 'sandbox'>('sandbox');
   const [paymentProviderLabel, setPaymentProviderLabel] = useState<string>(
-    'Simulated Live Payment (Sandbox Mode)',
+    'Simulated Demo Payment · No Actual Money Charged',
   );
 
   const allMovies = useMemo(() => [...customMovies, ...MOVIES], [customMovies]);

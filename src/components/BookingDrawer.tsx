@@ -164,12 +164,12 @@ export function BookingDrawer({
                         const isActivePov = isSeatViewStep && activePovSeatId === seat.id;
 
                         let bgClass = isReclinerRow
-                          ? 'bg-[#5A6E8A] hover:bg-amber-400 border border-amber-400/35'
+                          ? 'bg-[#8C6D3F] hover:bg-amber-400 border border-amber-300/50'
                           : 'bg-[#4B5E78] hover:bg-amber-400';
 
                         if (seat.isBooked) {
                           bgClass =
-                            'bg-[#461A24] text-rose-300/30 cursor-not-allowed opacity-75';
+                            'bg-[#541B29] text-rose-300/30 cursor-not-allowed opacity-75';
                         } else if (isActivePov) {
                           bgClass =
                             'bg-cyan-300 text-slate-950 font-bold ring-2 ring-white shadow-[0_0_10px_rgba(34,211,238,0.95)] scale-110 z-10';
@@ -263,12 +263,12 @@ export function BookingDrawer({
             <span>Selected</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="h-3 w-3 rounded-[3px] bg-[#461A24]" aria-hidden="true" />
+            <span className="h-3 w-3 rounded-[3px] bg-[#541B29]" aria-hidden="true" />
             <span>Booked</span>
           </div>
           <div className="flex items-center gap-2">
             <span
-              className="h-3 w-4 rounded-[3px] border border-amber-400/50 bg-[#5A6E8A]"
+              className="h-3 w-4 rounded-[3px] border border-amber-300/60 bg-[#8C6D3F]"
               aria-hidden="true"
             />
             <span className="truncate">{venue.pricing.legendReclinerLabel}</span>

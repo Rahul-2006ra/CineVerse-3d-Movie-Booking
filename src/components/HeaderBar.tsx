@@ -15,6 +15,7 @@ import {
   CITIES,
   SHOWTIMES,
   VENUES,
+  isShowtimeInPast,
   type BookingStepId,
   type MovieOption,
   type ShowDateOption,
@@ -262,16 +263,23 @@ export function HeaderBar({
           >
             {SHOWTIMES.map((time) => {
               const active = selectedShowtime === time;
+              const pastShow = isShowtimeInPast(selectedDateId, time);
               return (
                 <button
                   key={time}
                   type="button"
-                  onClick={() => onSelectShowtime(time)}
+                  disabled={pastShow}
+                  title={pastShow ? `${time} — Show Ended` : `Select ${time} show`}
+                  onClick={() => {
+                    if (!pastShow) onSelectShowtime(time);
+                  }}
                   aria-pressed={active}
                   className={`rounded-md px-2 sm:px-2.5 py-1 font-mono text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 tabular-nums transition-colors ${
-                    active
-                      ? 'bg-cyan-500 text-slate-950 font-semibold shadow-sm'
-                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    pastShow
+                      ? 'cursor-not-allowed text-slate-600 line-through opacity-60'
+                      : active
+                        ? 'bg-cyan-500 text-slate-950 font-semibold shadow-sm'
+                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   {time}

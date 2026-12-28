@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Film,
   MapPin,
   PlayCircle,
   Sparkles,
@@ -24,6 +23,7 @@ import {
 } from '../data/movies';
 import { calculateReviewSummary, type MovieReview } from '../utils/operations';
 import { formatCurrency, generateSeats, getShowtimeKey } from '../utils/seating';
+import { MoviePosterCard } from './MoviePosterCard';
 
 interface TimeSelectionViewProps {
   movies: MovieOption[];
@@ -296,29 +296,10 @@ export function TimeSelectionView({
                 >
                   <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
                     <div className="flex items-start gap-4 min-w-0 flex-1">
-                      {/* Procedural Poster Miniature */}
-                      <button
-                        type="button"
+                      <MoviePosterCard
+                        movie={movie}
                         onClick={() => onSelectMovie(movie.id)}
-                        aria-label={`Select ${movie.subtitle}`}
-                        className="flex h-28 w-[88px] shrink-0 flex-col items-center justify-between overflow-hidden rounded-lg border border-white/15 px-1.5 py-2 text-center transition-transform hover:scale-[1.03]"
-                        style={{
-                          background: `linear-gradient(155deg, ${movie.accentHex}38 0%, #090d16 65%, ${movie.secondaryHex}30 100%)`,
-                        }}
-                      >
-                        <div className="flex w-full items-center justify-between">
-                          <Film className="h-3 w-3 text-slate-200" aria-hidden="true" />
-                          <span className="rounded bg-black/50 px-1 py-0.5 font-mono text-[9px] font-semibold text-amber-200">
-                            {movie.rating}
-                          </span>
-                        </div>
-                        <span className="w-full break-words font-display text-[11px] font-bold leading-tight text-white line-clamp-2">
-                          {movie.subtitle}
-                        </span>
-                        <span className="w-full truncate font-mono text-[9px] font-semibold text-cyan-200">
-                          {movie.format}
-                        </span>
-                      </button>
+                      />
 
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
