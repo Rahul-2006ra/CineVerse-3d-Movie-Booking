@@ -310,7 +310,7 @@ export default function App() {
     [selectedSeats, addonQuantities, promoCode, refundShieldEnabled],
   );
 
-  // Manage automatic 10-minute seat hold lock when entering Checkout (Step 4)
+  // Manage automatic 7-minute seat hold lock when entering Checkout (Step 4)
   useEffect(() => {
     if (activeStep !== 'preview' || selectedSeats.length === 0) return;
 
@@ -361,7 +361,7 @@ export default function App() {
     seatHold,
   ]);
 
-  // Countdown tick for active 10-minute seat hold; auto-releases on expiry
+  // Countdown tick for active 7-minute seat hold; auto-releases on expiry
   useEffect(() => {
     if (!seatHold) {
       setHoldRemainingSeconds(null);
@@ -377,7 +377,7 @@ export default function App() {
         releaseSeatHold(expiredHoldId);
         if (activeStep === 'preview') {
           setBookingError(
-            'Your 10-minute seat hold expired and seats were released. Please reselect to continue.',
+            'Your 7-minute seat hold expired and seats were released. Please reselect to continue.',
           );
           setSelectedSeatIds([]);
           setActiveStep('seat');
@@ -632,12 +632,13 @@ export default function App() {
   const handleVerifyPaymentOrder = async (
     order: PaymentOrderResponse,
     cloudExtra: string[],
-  ) => {
+    deferStepTransition = false,
+  ): Promise<ConfirmedTicket | null> => {
     if (!order.sandboxPaymentId || !order.sandboxSignature) {
       setBookingError(
         `Complete authorization via ${order.displayName} before verifying your booking.`,
       );
-      return;
+      return null;
     }
 
     setIsSubmittingBooking(true);
@@ -666,7 +667,10 @@ export default function App() {
       setSeatHold(null);
       setHoldRemainingSeconds(null);
       setLimitWarning(false);
-      setActiveStep('ticket');
+      if (!deferStepTransition) {
+        setActiveStep('ticket');
+      }
+      return result.ticket;
     } catch (err) {
       if (err instanceof SeatConflictError) {
         setBookingError(err.message);
@@ -680,6 +684,7 @@ export default function App() {
           err instanceof Error ? err.message : 'Unable to verify payment right now.',
         );
       }
+      return null;
     } finally {
       setIsSubmittingBooking(false);
     }
@@ -743,8 +748,8 @@ export default function App() {
     return result.movie;
   };
 
-  const handleResetDemoSeats = async (confirmText: string = 'RESET') => {
-    const emptyState = await resetDemoSeatsPersistence(confirmText);
+  const handleResetDemoSeats = async (confirmText: string = 'RESET', adminToken: string = '') => {
+    const emptyState = await resetDemoSeatsPersistence(confirmText, adminToken);
     clearActiveHold();
     setBookedExtraByShowtime(emptyState.bookedByShowtime);
     setBookingsHistory(emptyState.bookings);
@@ -1007,12 +1012,14 @@ export default function App() {
           onBackToSeats={() => setActiveStep('seat')}
           onCreatePaymentOrder={handleCreatePaymentOrder}
           onVerifyPaymentOrder={handleVerifyPaymentOrder}
+          onOpenConfirmedTicket={() => setActiveStep('ticket')}
         />
       )}
 
       {!isBoxOfficeOpen && activeStep === 'ticket' && (
         <TicketPassView
           ticket={confirmedTicket}
+          movies={allMovies}
           onGoToPreview={() => setActiveStep('preview')}
           onBackTo3DHall={() => setActiveStep('seat')}
           onBookAnother={handleBookAnother}

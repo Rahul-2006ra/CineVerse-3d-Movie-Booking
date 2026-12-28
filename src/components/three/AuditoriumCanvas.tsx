@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Canvas } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
@@ -38,6 +38,45 @@ interface AuditoriumCanvasProps {
   onRecenterSeatView?: () => void;
 }
 
+function detectWebGLSupport(): boolean {
+  if (typeof document === 'undefined') return true;
+  try {
+    const canvas = document.createElement('canvas');
+    return Boolean(
+      window.WebGLRenderingContext &&
+        (canvas.getContext('webgl2') ||
+          canvas.getContext('webgl') ||
+          canvas.getContext('experimental-webgl')),
+    );
+  } catch {
+    return false;
+  }
+}
+
+interface WebGLErrorBoundaryProps {
+  children: ReactNode;
+  fallback: ReactNode;
+}
+
+interface WebGLErrorBoundaryState {
+  hasError: boolean;
+}
+
+class WebGLErrorBoundary extends Component<WebGLErrorBoundaryProps, WebGLErrorBoundaryState> {
+  state: WebGLErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): WebGLErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return this.props.fallback;
+    }
+    return this.props.children;
+  }
+}
+
 export function AuditoriumCanvas({
   movie,
   seats,
@@ -60,6 +99,7 @@ export function AuditoriumCanvas({
   const [presetVersion, setPresetVersion] = useState(0);
   const [tooltip, setTooltip] = useState<HoveredSeatInfo | null>(null);
   const [contextLost, setContextLost] = useState(false);
+  const webglAvailable = useMemo(() => detectWebGLSupport(), []);
 
   const dpr = IS_SOFTWARE_GL
     ? 1
@@ -101,64 +141,87 @@ export function AuditoriumCanvas({
       className="relative h-full w-full touch-none select-none overflow-hidden bg-[#07090f] focus:outline-none"
       data-testid="auditorium-canvas-container"
     >
-      {contextLost ? (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-3 p-8 text-center">
+      {!webglAvailable || contextLost ? (
+        <div
+          data-testid="webgl-fallback"
+          className="flex h-full w-full flex-col items-center justify-center gap-3 p-8 text-center"
+        >
           <p className="text-base font-semibold text-slate-100">
-            3D Viewport paused while graphics context recovers
+            {contextLost
+              ? '3D Viewport paused while graphics context recovers'
+              : 'Interactive 2D Seating Mode Active'}
           </p>
           <p className="max-w-md text-sm text-slate-400">
-            You can continue selecting seats from the interactive 2D map on the right.
+            {contextLost
+              ? 'You can continue selecting seats from the interactive 2D map on the right.'
+              : 'This browser or device has limited WebGL support. All seats, categories, INR pricing, and checkout remain fully available in the seat map panel.'}
           </p>
         </div>
       ) : (
-        <Canvas
-          dpr={dpr}
-          frameloop={IS_SOFTWARE_GL ? 'demand' : 'always'}
-          shadows={!IS_SOFTWARE_GL}
-          style={{ touchAction: 'none' }}
-          camera={{ position: [0, 8.8, 13.2], fov: 50, near: 0.1, far: 80 }}
-          gl={{
-            antialias: !IS_SOFTWARE_GL,
-            powerPreference: 'high-performance',
-            toneMapping: THREE.ACESFilmicToneMapping,
-            toneMappingExposure: 1.08,
-          }}
-          onCreated={({ gl }) => {
-            const canvasEl = gl.domElement;
-            const onLost = (e: Event) => {
-              e.preventDefault();
-              setContextLost(true);
-            };
-            const onRestored = () => {
-              setContextLost(false);
-            };
-            canvasEl.addEventListener('webglcontextlost', onLost, false);
-            canvasEl.addEventListener('webglcontextrestored', onRestored, false);
-          }}
+        <WebGLErrorBoundary
+          fallback={
+            <div
+              data-testid="webgl-fallback"
+              className="flex h-full w-full flex-col items-center justify-center gap-3 p-8 text-center"
+            >
+              <p className="text-base font-semibold text-slate-100">
+                Interactive 2D Seating Mode Active
+              </p>
+              <p className="max-w-md text-sm text-slate-400">
+                The 3D auditorium view could not initialize on this device. You can continue selecting seats and completing your booking from the seat map panel.
+              </p>
+            </div>
+          }
         >
-          <AuditoriumEnvironment movie={movie} screenMode={screenMode} />
-          <InstancedSeats
-            seats={seats}
-            selectedIds={selectedIds}
-            focusedSeatId={focusedSeatId}
-            hoveredSeatId={hoveredSeatId}
-            activePovSeatId={isSeatViewStep && povSeat ? povSeat.id : null}
-            reclineMode={reclineMode}
-            onToggleSeat={onToggleSeat}
-            onHoverSeat={handleHoverSeat}
-          />
-          <CameraRig
-            containerRef={containerRef}
-            preset={preset}
-            presetVersion={presetVersion}
-            isSeatViewStep={isSeatViewStep}
-            povSeat={povSeat}
-            reclineMode={reclineMode}
-            povVersion={povVersion}
-            zoomTargetSeat={focusedSeat}
-            onUserInteract={handleUserInteract}
-          />
-        </Canvas>
+          <Canvas
+            dpr={dpr}
+            frameloop={IS_SOFTWARE_GL ? 'demand' : 'always'}
+            shadows={!IS_SOFTWARE_GL}
+            style={{ touchAction: 'none' }}
+            camera={{ position: [0, 8.8, 13.2], fov: 50, near: 0.1, far: 80 }}
+            gl={{
+              antialias: !IS_SOFTWARE_GL,
+              powerPreference: 'high-performance',
+              toneMapping: THREE.ACESFilmicToneMapping,
+              toneMappingExposure: 1.08,
+            }}
+            onCreated={({ gl }) => {
+              const canvasEl = gl.domElement;
+              const onLost = (e: Event) => {
+                e.preventDefault();
+                setContextLost(true);
+              };
+              const onRestored = () => {
+                setContextLost(false);
+              };
+              canvasEl.addEventListener('webglcontextlost', onLost, false);
+              canvasEl.addEventListener('webglcontextrestored', onRestored, false);
+            }}
+          >
+            <AuditoriumEnvironment movie={movie} screenMode={screenMode} />
+            <InstancedSeats
+              seats={seats}
+              selectedIds={selectedIds}
+              focusedSeatId={focusedSeatId}
+              hoveredSeatId={hoveredSeatId}
+              activePovSeatId={isSeatViewStep && povSeat ? povSeat.id : null}
+              reclineMode={reclineMode}
+              onToggleSeat={onToggleSeat}
+              onHoverSeat={handleHoverSeat}
+            />
+            <CameraRig
+              containerRef={containerRef}
+              preset={preset}
+              presetVersion={presetVersion}
+              isSeatViewStep={isSeatViewStep}
+              povSeat={povSeat}
+              reclineMode={reclineMode}
+              povVersion={povVersion}
+              zoomTargetSeat={focusedSeat}
+              onUserInteract={handleUserInteract}
+            />
+          </Canvas>
+        </WebGLErrorBoundary>
       )}
 
       {/* Top Overlay Row: Hint Pill + Seat Inspection HUD (shared flex row prevents overlap) */}

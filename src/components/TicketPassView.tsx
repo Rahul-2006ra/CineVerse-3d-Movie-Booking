@@ -14,6 +14,7 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
+import type { MovieOption } from '../data/movies';
 import { RECLINE_CONFIGS } from '../utils/cameraPresets';
 import {
   buildWhatsappSplitMessage,
@@ -26,6 +27,7 @@ import { formatCurrency, type ConfirmedTicket } from '../utils/seating';
 
 interface TicketPassViewProps {
   ticket: ConfirmedTicket | null;
+  movies?: MovieOption[];
   onGoToPreview: () => void;
   onBackTo3DHall: () => void;
   onBookAnother: () => void;
@@ -33,9 +35,36 @@ interface TicketPassViewProps {
   onOpenTransferModal: (ticket: ConfirmedTicket) => void;
 }
 
-function downloadTicketPng(ticket: ConfirmedTicket, qrGrid: boolean[][]): void {
-  const width = 920;
-  const height = 520;
+function formatMovieMeta(movie?: MovieOption): string {
+  if (!movie) return '';
+  const langLabel = movie.languages?.slice(0, 3).join(', ');
+  return [movie.format, langLabel, movie.rating, movie.runtime]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+function getPaymentStatusCopy(ticket: ConfirmedTicket): string {
+  if (ticket.paymentMode === 'live') {
+    const providerName =
+      ticket.paymentProvider === 'razorpay'
+        ? 'Razorpay'
+        : ticket.paymentProvider === 'cashfree'
+          ? 'Cashfree'
+          : ticket.paymentProvider === 'phonepe'
+            ? 'PhonePe'
+            : 'Gateway';
+    return `${providerName} Verified Payment`;
+  }
+  return 'Demo Payment Successful – No Actual Money Charged.';
+}
+
+function downloadTicketPng(
+  ticket: ConfirmedTicket,
+  qrGrid: boolean[][],
+  movieMeta: string,
+): void {
+  const width = 940;
+  const height = 560;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -70,62 +99,77 @@ function downloadTicketPng(ticket: ConfirmedTicket, qrGrid: boolean[][]): void {
   ctx.font = 'bold 30px sans-serif';
   ctx.fillText(ticket.movieTitle.slice(0, 40), 46, 114);
 
+  if (movieMeta) {
+    ctx.fillStyle = '#67e8f9';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText(movieMeta.slice(0, 68), 46, 138);
+  }
+
   ctx.fillStyle = '#fde68a';
   ctx.font = '18px sans-serif';
   const venueLine = `${ticket.venueName}${ticket.audiNumber ? `  ·  ${ticket.audiNumber}` : ''}`;
-  ctx.fillText(venueLine.slice(0, 56), 46, 146);
+  ctx.fillText(venueLine.slice(0, 56), 46, movieMeta ? 166 : 146);
 
   // Dashed divider
   ctx.setLineDash([8, 6]);
   ctx.strokeStyle = 'rgba(255,255,255,0.22)';
   ctx.beginPath();
-  ctx.moveTo(46, 174);
-  ctx.lineTo(width - 46, 174);
+  ctx.moveTo(46, 192);
+  ctx.lineTo(width - 46, 192);
   ctx.stroke();
   ctx.setLineDash([]);
 
   // Metadata rows
+  const categories = Array.from(new Set(ticket.seats.map((s) => s.tierLabel))).join(', ');
   ctx.fillStyle = '#94a3b8';
   ctx.font = '13px sans-serif';
-  ctx.fillText('DATE & SHOWTIME', 46, 214);
-  ctx.fillText('SEATS', 330, 214);
+  ctx.fillText('DATE & SHOWTIME', 46, 232);
+  ctx.fillText('SEATS & CATEGORY', 340, 232);
   ctx.fillStyle = '#f8fafc';
   ctx.font = 'bold 18px monospace';
-  ctx.fillText(`${ticket.dateLabel}  ·  ${ticket.showtime}`, 46, 240);
+  ctx.fillText(`${ticket.dateLabel}  ·  ${ticket.showtime}`, 46, 258);
   ctx.fillStyle = '#67e8f9';
-  ctx.fillText(ticket.seats.map((s) => s.id).join(', '), 330, 240);
+  ctx.fillText(ticket.seats.map((s) => s.id).join(', ').slice(0, 26), 340, 258);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '13px sans-serif';
+  ctx.fillText(categories.slice(0, 34), 340, 279);
 
   ctx.fillStyle = '#94a3b8';
   ctx.font = '13px sans-serif';
-  ctx.fillText('ATTENDEE', 46, 290);
-  ctx.fillText('AUDITORIUM', 330, 290);
+  ctx.fillText('ATTENDEE', 46, 316);
+  ctx.fillText('AUDITORIUM', 340, 316);
   ctx.fillStyle = '#f8fafc';
   ctx.font = '17px sans-serif';
-  ctx.fillText(`${ticket.guest.fullName} (${ticket.guest.phone})`, 46, 316);
-  ctx.fillText(ticket.hallName.slice(0, 28), 330, 316);
+  ctx.fillText(`${ticket.guest.fullName} (${ticket.guest.phone})`, 46, 342);
+  ctx.fillText(ticket.hallName.slice(0, 28), 340, 342);
 
   if (ticket.pickupCode) {
     ctx.fillStyle = '#94a3b8';
     ctx.font = '13px sans-serif';
-    ctx.fillText('F&B PICKUP CODE', 46, 366);
+    ctx.fillText('F&B PICKUP CODE', 46, 392);
     ctx.fillStyle = '#fbbf24';
     ctx.font = 'bold 20px monospace';
-    ctx.fillText(ticket.pickupCode, 46, 394);
+    ctx.fillText(ticket.pickupCode, 46, 420);
   }
 
   ctx.fillStyle = '#94a3b8';
   ctx.font = '13px sans-serif';
-  ctx.fillText('TOTAL PAID (INR)', 330, 366);
+  ctx.fillText('TOTAL PAID (INR)', 340, 392);
   ctx.fillStyle = '#34d399';
   ctx.font = 'bold 24px monospace';
-  ctx.fillText(formatCurrency(ticket.summary.total), 330, 396);
+  ctx.fillText(formatCurrency(ticket.summary.total), 340, 422);
 
-  ctx.fillStyle = '#64748b';
+  // Payment status badge line
+  ctx.fillStyle = '#10b981';
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText(`STATUS: ${getPaymentStatusCopy(ticket)}`, 46, 476);
+
+  ctx.fillStyle = '#94a3b8';
   ctx.font = '12px monospace';
   ctx.fillText(
-    `Payment: ${ticket.paymentDetailsLabel || ticket.paymentMethod}${ticket.refundShieldEnabled ? '  ·  Refund Shield Active' : ''}  ·  Offline Gate Pass`,
+    `Method: ${ticket.paymentDetailsLabel || ticket.paymentMethod}${ticket.refundShieldEnabled ? '  ·  Refund Shield Active' : ''}  ·  Offline Gate Pass`,
     46,
-    460,
+    504,
   );
 
   // QR Box on right
@@ -157,6 +201,7 @@ function downloadTicketPng(ticket: ConfirmedTicket, qrGrid: boolean[][]): void {
 
 export function TicketPassView({
   ticket,
+  movies = [],
   onGoToPreview,
   onBackTo3DHall,
   onBookAnother,
@@ -209,6 +254,9 @@ export function TicketPassView({
   }
 
   const reclineLabel = RECLINE_CONFIGS[ticket.reclineMode ?? 'lounge'].label;
+  const movieInfo = movies.find((m) => m.id === ticket.movieId);
+  const movieMetaLine = formatMovieMeta(movieInfo);
+  const paymentStatusCopy = getPaymentStatusCopy(ticket);
   const shareMessage = [
     `🎬 CineVerse 3D M-Ticket Confirmed!`,
     `Movie: ${ticket.movieTitle}`,
@@ -337,14 +385,22 @@ export function TicketPassView({
           className="overflow-hidden rounded-2xl border border-white/15 bg-[#0e1422] shadow-2xl print:border-slate-300 print:bg-white print:text-slate-950 print:shadow-none"
         >
           <div className="border-b border-dashed border-white/20 bg-gradient-to-r from-cyan-500/15 via-[#0e1422] to-amber-500/12 p-6 print:border-slate-300 print:bg-none">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0">
                 <p className="font-mono text-xs font-semibold tracking-wider text-cyan-300 print:text-cyan-700">
                   CINEVERSE 3D · M-TICKET PASS
                 </p>
                 <h2 className="mt-1 font-display text-2xl font-bold text-white print:text-slate-950">
                   {ticket.movieTitle}
                 </h2>
+                {movieMetaLine && (
+                  <p
+                    data-testid="ticket-movie-info"
+                    className="mt-1 font-mono text-xs font-semibold text-cyan-300 print:text-cyan-800"
+                  >
+                    {movieMetaLine}
+                  </p>
+                )}
                 <p className="mt-1 text-sm text-amber-200/90 print:text-slate-700">
                   {ticket.venueName} ·{' '}
                   {ticket.audiNumber && !ticket.hallName.includes(ticket.audiNumber) ? (
@@ -358,25 +414,26 @@ export function TicketPassView({
                   {ticket.hallName}
                 </p>
               </div>
-              <div className="flex flex-col items-end gap-1 text-right">
+              <div className="flex shrink-0 flex-col items-start gap-1 sm:items-end sm:text-right">
                 <span className="text-xs text-slate-400 print:text-slate-500">
                   Booking Reference ID
                 </span>
                 <span
                   data-testid="ticket-booking-code"
-                  className="font-mono text-lg font-bold text-amber-300 tabular-nums print:text-slate-950"
+                  className="font-mono text-xl font-bold tracking-wide text-amber-300 tabular-nums print:text-slate-950"
                 >
                   {ticket.bookingCode}
                 </span>
-                {ticket.paymentMode && (
-                  <span className="inline-flex items-center gap-1 rounded border border-emerald-400/30 bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300 print:hidden">
-                    <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                    {ticket.paymentMode === 'live'
-                      ? `${ticket.paymentProvider === 'razorpay' ? 'Razorpay' : ticket.paymentProvider === 'cashfree' ? 'Cashfree' : ticket.paymentProvider === 'phonepe' ? 'PhonePe' : 'Gateway'} Verified`
-                      : 'Sandbox Verified'}
-                  </span>
-                )}
               </div>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span
+                data-testid="ticket-payment-status"
+                className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-200 print:border-emerald-700 print:bg-emerald-50 print:text-emerald-900"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{paymentStatusCopy}</span>
+              </span>
             </div>
           </div>
 
@@ -609,7 +666,7 @@ export function TicketPassView({
             <button
               type="button"
               data-testid="download-ticket-btn"
-              onClick={() => downloadTicketPng(ticket, qrGrid)}
+              onClick={() => downloadTicketPng(ticket, qrGrid, movieMetaLine)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/12 px-3 py-2 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/22"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />

@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react';
-import { AlertTriangle, Loader2, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, KeyRound, Loader2, ShieldAlert, X } from 'lucide-react';
 
 interface AdminResetModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirmReset: (confirmText: string) => Promise<void>;
+  onConfirmReset: (confirmText: string, adminToken: string) => Promise<void>;
 }
 
 export function AdminResetModal({
@@ -13,16 +13,18 @@ export function AdminResetModal({
   onConfirmReset,
 }: AdminResetModalProps) {
   const [confirmText, setConfirmText] = useState('');
+  const [adminToken, setAdminToken] = useState('');
   const [isResetting, setIsResetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
-  const isValid = confirmText.trim().toUpperCase() === 'RESET';
+  const isValid = confirmText.trim().toUpperCase() === 'RESET' && adminToken.trim().length > 0;
 
   const handleClose = () => {
     if (isResetting) return;
     setConfirmText('');
+    setAdminToken('');
     setError(null);
     onClose();
   };
@@ -33,8 +35,9 @@ export function AdminResetModal({
     setIsResetting(true);
     setError(null);
     try {
-      await onConfirmReset('RESET');
+      await onConfirmReset('RESET', adminToken.trim());
       setConfirmText('');
+      setAdminToken('');
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reset demo seats.');
@@ -72,8 +75,31 @@ export function AdminResetModal({
           <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
             <p>
-              This action clears all locally and server-persisted demo bookings, active seat holds, and box office records. Cloud Firestore records remain protected by security rules.
+              Server-gated action: disabled in production unless <span className="font-mono">ALLOW_DEMO_RESET=true</span> and requires your server <span className="font-mono">ADMIN_API_TOKEN</span>. Cloud Firestore records remain protected by security rules.
             </p>
+          </div>
+
+          <div>
+            <label
+              htmlFor="admin-token-input"
+              className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-300"
+            >
+              <KeyRound className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+              <span>Admin API Token</span>
+            </label>
+            <input
+              id="admin-token-input"
+              data-testid="admin-token-input"
+              type="password"
+              autoComplete="off"
+              value={adminToken}
+              onChange={(e) => {
+                setAdminToken(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="Enter ADMIN_API_TOKEN"
+              className="w-full rounded-lg border border-white/15 bg-[#090d16] px-3 py-2 font-mono text-sm text-white placeholder:text-slate-600 focus:border-cyan-400 focus:outline-none"
+            />
           </div>
 
           <div>

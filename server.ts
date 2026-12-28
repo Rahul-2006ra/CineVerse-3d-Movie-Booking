@@ -1,10 +1,16 @@
 import crypto from 'crypto';
 import express from 'express';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
-import { MOVIES, SHOWTIMES, VENUES, getLocalDateKey, type MovieOption, type ShowtimeOption } from './src/data/movies.ts';
+import {
+  MOVIES,
+  SHOWTIMES,
+  VENUES,
+  getLocalDateKey,
+  type MovieOption,
+  type ShowtimeOption,
+} from './src/data/movies.ts';
 import { calculateBoxOfficeAnalytics } from './src/utils/analytics.ts';
 import type { ReclineMode } from './src/utils/cameraPresets.ts';
 import {
@@ -15,6 +21,15 @@ import {
   resolvePaymentProvider,
   type PaymentProviderId,
 } from './src/lib/paymentAdapter.ts';
+import {
+  IDEMPOTENCY_TTL_MS,
+  ORDER_TTL_MS,
+  SEAT_HOLD_TTL_SECONDS,
+  createSeatStoreAdapter,
+  hashIdempotencyPayload,
+  sanitizeIdempotencyKey,
+  type PendingPaymentOrderRecord,
+} from './src/lib/seatStoreAdapter.ts';
 import {
   buildProgrammedMovieOption,
   calculateRefundBreakdown,
@@ -29,7 +44,6 @@ import {
   validateTransferClaimRecipient,
   type CustomMovieInput,
   type MovieReview,
-  type WalletTransaction,
 } from './src/utils/operations.ts';
 import {
   FOOD_ADDONS,
@@ -48,8 +62,6 @@ import {
 const VALID_SEAT_ID_RE = /^[A-L](?:[1-9]|1[0-8])$/;
 const VALID_ADDON_IDS = new Set(FOOD_ADDONS.map((a) => a.id));
 const VALID_RECLINES = new Set<ReclineMode>(['upright', 'lounge', 'full']);
-const HOLD_DURATION_MS = 10 * 60 * 1000; // 10 minutes
-const ORDER_TTL_MS = 15 * 60 * 1000; // 15 minutes
 
 // Ephemeral CSPRNG fallback signing key used only when PAYMENT_SIGNING_SECRET is unset
 const EPHEMERAL_SIGNING_SECRET = crypto.randomBytes(32).toString('hex');
@@ -57,125 +69,6 @@ const EPHEMERAL_SIGNING_SECRET = crypto.randomBytes(32).toString('hex');
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DATA_DIR = path.resolve(__dirname, '.cineverse-data');
-const STORE_PATH = path.resolve(DATA_DIR, 'bookings-store.json');
-
-interface PersistedStore {
-  bookedByShowtime: Record<string, string[]>;
-  bookings: ConfirmedTicket[];
-  walletBalance: number;
-  walletTransactions: WalletTransaction[];
-  customMovies: MovieOption[];
-  reviewsByMovie: Record<string, MovieReview[]>;
-  watchlistMovieIds: string[];
-}
-
-interface SeatHoldRecord {
-  holdId: string;
-  showtimeKey: string;
-  seatIds: string[];
-  expiresAt: number;
-}
-
-interface PendingPaymentOrder {
-  orderId: string;
-  provider: PaymentProviderId | 'cineverse_wallet';
-  mode: 'live' | 'sandbox';
-  orderToken: string;
-  walletOnly: boolean;
-  walletApplied: number;
-  walletTxnRef?: string;
-  walletSignature?: string;
-  upiIntentUri?: string;
-  showtimeKey: string;
-  venueId: string;
-  venueName: string;
-  cityName: string;
-  audiNumber: string;
-  hallName: string;
-  movieId: string;
-  movieTitle: string;
-  dateId: string;
-  dateLabel: string;
-  showtime: string;
-  seatIds: string[];
-  reclineMode: ReclineMode;
-  addonQuantities: Record<string, number>;
-  promoCode: string | null;
-  refundShieldEnabled: boolean;
-  guest: GuestDetails;
-  paymentMethod: string;
-  paymentDetailsLabel?: string;
-  holdId: string | null;
-  amountInr: number;
-  amountPaise: number;
-  totalOrderInr: number;
-  expiresAt: number;
-  consumed: boolean;
-}
-
-function emptyStore(): PersistedStore {
-  return {
-    bookedByShowtime: {},
-    bookings: [],
-    walletBalance: 0,
-    walletTransactions: [],
-    customMovies: [],
-    reviewsByMovie: {},
-    watchlistMovieIds: [],
-  };
-}
-
-function ensureStorePath(): string {
-  if (!STORE_PATH.startsWith(DATA_DIR + path.sep)) {
-    throw new Error('Invalid persistence directory path');
-  }
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  return STORE_PATH;
-}
-
-function loadStore(): PersistedStore {
-  try {
-    const filePath = ensureStorePath();
-    if (!fs.existsSync(filePath)) {
-      return emptyStore();
-    }
-    const raw = fs.readFileSync(filePath, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<PersistedStore>;
-    return {
-      bookedByShowtime:
-        parsed.bookedByShowtime && typeof parsed.bookedByShowtime === 'object'
-          ? parsed.bookedByShowtime
-          : {},
-      bookings: Array.isArray(parsed.bookings) ? parsed.bookings : [],
-      walletBalance:
-        typeof parsed.walletBalance === 'number' && Number.isFinite(parsed.walletBalance)
-          ? Math.max(0, Math.round(parsed.walletBalance))
-          : 0,
-      walletTransactions: Array.isArray(parsed.walletTransactions)
-        ? parsed.walletTransactions
-        : [],
-      customMovies: Array.isArray(parsed.customMovies) ? parsed.customMovies : [],
-      reviewsByMovie:
-        parsed.reviewsByMovie && typeof parsed.reviewsByMovie === 'object'
-          ? parsed.reviewsByMovie
-          : {},
-      watchlistMovieIds: Array.isArray(parsed.watchlistMovieIds)
-        ? parsed.watchlistMovieIds.filter((id): id is string => typeof id === 'string')
-        : [],
-    };
-  } catch {
-    return emptyStore();
-  }
-}
-
-function saveStore(store: PersistedStore): void {
-  const filePath = ensureStorePath();
-  const tempPath = `${filePath}.tmp`;
-  fs.writeFileSync(tempPath, JSON.stringify(store, null, 2), 'utf-8');
-  fs.renameSync(tempPath, filePath);
-}
 
 function sanitizeSeatIds(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -195,11 +88,55 @@ function sanitizeAddons(raw: unknown): Record<string, number> {
   return out;
 }
 
-function timingSafeHexEqual(a: string, b: string): boolean {
+function timingSafeStringEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf-8');
   const bufB = Buffer.from(b, 'utf-8');
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function extractAdminToken(req: express.Request): string {
+  const authHeader = String(req.headers.authorization ?? '').trim();
+  if (authHeader.toLowerCase().startsWith('bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  return String(req.headers['x-admin-token'] ?? '').trim();
+}
+
+function extractIdempotencyKey(req: express.Request, body?: Record<string, unknown> | null): string | null {
+  const headerVal = req.headers['idempotency-key'] ?? req.headers['x-idempotency-key'];
+  const raw = typeof headerVal === 'string' ? headerVal : body?.idempotencyKey;
+  return sanitizeIdempotencyKey(raw);
+}
+
+function isDemoResetEnvAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV !== 'production' || env.ALLOW_DEMO_RESET === 'true';
+}
+
+function verifyAdminRequest(req: express.Request, env: NodeJS.ProcessEnv = process.env): {
+  ok: true;
+} | {
+  ok: false;
+  status: number;
+  error: string;
+} {
+  const configuredToken = (env.ADMIN_API_TOKEN || '').trim();
+  if (!configuredToken) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Admin authentication is not configured. Set ADMIN_API_TOKEN on the server to enable this endpoint.',
+    };
+  }
+  const provided = extractAdminToken(req);
+  if (!provided || !timingSafeStringEqual(provided, configuredToken)) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Valid admin credentials (Authorization: Bearer <token> or x-admin-token) are required.',
+    };
+  }
+  return { ok: true };
 }
 
 async function startServer() {
@@ -216,6 +153,7 @@ async function startServer() {
 
   const signingSecret = (process.env.PAYMENT_SIGNING_SECRET || '').trim() || EPHEMERAL_SIGNING_SECRET;
   const paymentProvider = resolvePaymentProvider(process.env, EPHEMERAL_SIGNING_SECRET);
+  const store = await createSeatStoreAdapter(process.env, DATA_DIR);
 
   app.use(
     (
@@ -232,251 +170,92 @@ async function startServer() {
     },
   );
 
-  let store: PersistedStore = loadStore();
-  const seatHolds = new Map<string, SeatHoldRecord>();
-  const pendingOrders = new Map<string, PendingPaymentOrder>();
-
-  const findMovieById = (movieId: string): MovieOption | undefined =>
-    MOVIES.find((m) => m.id === movieId) ?? store.customMovies.find((m) => m.id === movieId);
-
-  const pruneExpired = () => {
-    const now = Date.now();
-    for (const [holdId, hold] of seatHolds.entries()) {
-      if (hold.expiresAt <= now) seatHolds.delete(holdId);
-    }
-    for (const [orderId, order] of pendingOrders.entries()) {
-      if (order.expiresAt <= now) {
-        pendingOrders.delete(orderId);
-      }
-    }
+  const findMovieById = async (movieId: string): Promise<MovieOption | undefined> => {
+    const builtIn = MOVIES.find((m) => m.id === movieId);
+    if (builtIn) return builtIn;
+    const customMovies = await store.listCustomMovies();
+    return customMovies.find((m) => m.id === movieId);
   };
 
-  const getHeldSeatsExcluding = (showtimeKey: string, excludeHoldId?: string | null): string[] => {
-    pruneExpired();
-    const out = new Set<string>();
-    for (const hold of seatHolds.values()) {
-      if (hold.showtimeKey === showtimeKey && hold.holdId !== excludeHoldId) {
-        for (const id of hold.seatIds) out.add(id);
-      }
-    }
-    return Array.from(out);
-  };
-
-  const appendWalletTxn = (
-    type: WalletTransaction['type'],
-    amount: number,
-    description: string,
-    bookingCode?: string,
-  ): void => {
-    const rounded = Math.max(0, Math.round(amount));
-    if (rounded <= 0) return;
-    if (type === 'debit') {
-      store.walletBalance = Math.max(0, store.walletBalance - rounded);
-    } else {
-      store.walletBalance = Math.max(0, store.walletBalance + rounded);
-    }
-    const txn: WalletTransaction = {
-      id: `wt_${crypto.randomBytes(6).toString('hex')}`,
-      type,
-      amount: rounded,
-      balanceAfter: store.walletBalance,
-      description,
-      bookingCode,
-      createdAt: new Date().toISOString(),
-    };
-    store.walletTransactions = [txn, ...store.walletTransactions].slice(0, 100);
-  };
-
-  const signWalletOrder = (orderId: string, txnRef: string, showtimeKey: string, walletApplied: number): string => {
+  const signWalletOrder = (
+    orderId: string,
+    txnRef: string,
+    showtimeKey: string,
+    walletApplied: number,
+  ): string => {
     const payload = `wallet|${orderId}|${txnRef}|${showtimeKey}|${walletApplied}`;
     return crypto.createHmac('sha256', signingSecret).update(payload).digest('hex');
   };
 
-  const commitTicket = (input: {
-    venueId: string;
-    movieId: string;
-    dateId: string;
-    dateLabel: string;
-    showtime: string;
-    seatIds: string[];
-    reclineMode: ReclineMode;
-    addonQuantities: Record<string, number>;
-    promoCode?: string | null;
-    refundShieldEnabled?: boolean;
-    guest: GuestDetails;
-    paymentMethod: string;
-    paymentDetailsLabel?: string;
-    paymentOrderId?: string;
-    paymentId?: string;
-    paymentProvider?: PaymentProviderId | 'cineverse_wallet';
-    paymentMode?: 'live' | 'sandbox';
-    walletApplied?: number;
-    cloudBookedSeatIds?: string[];
-    excludeHoldId?: string | null;
-  }):
-    | { ok: true; ticket: ConfirmedTicket }
-    | { ok: false; status: number; error: string; conflictedSeats?: string[] } => {
-    const venue = VENUES.find((v) => v.id === input.venueId);
-    const movie = findMovieById(input.movieId);
-    if (!venue || !movie) {
-      return { ok: false, status: 400, error: 'Selected venue or movie is invalid.' };
+  app.get('/api/health', async (_req, res) => {
+    try {
+      const health = await store.getHealth();
+      res.json({
+        ok: true,
+        ...health,
+        demoResetEnabled: isDemoResetEnvAllowed(process.env) && Boolean((process.env.ADMIN_API_TOKEN || '').trim()),
+        paymentMode: paymentProvider.mode,
+        paymentProvider: paymentProvider.id,
+        paymentProviderLabel: paymentProvider.displayName,
+      });
+    } catch {
+      res.status(503).json({ ok: false, error: 'Database health check failed.' });
     }
-
-    const walletApplied = Math.max(0, Math.round(input.walletApplied ?? 0));
-    if (walletApplied > store.walletBalance) {
-      return {
-        ok: false,
-        status: 409,
-        error: `Insufficient CineVerse Cash Wallet balance (available ₹${store.walletBalance}). Please retry checkout.`,
-      };
-    }
-
-    const showtimeKey = getShowtimeKey(venue.id, movie.id, input.dateId, input.showtime);
-    const heldByOthers = getHeldSeatsExcluding(showtimeKey, input.excludeHoldId);
-    const existingExtra = new Set([
-      ...(store.bookedByShowtime[showtimeKey] ?? []),
-      ...(input.cloudBookedSeatIds ?? []),
-      ...heldByOthers,
-    ]);
-
-    const auditoriumSeats = generateSeats(
-      venue.id,
-      movie.id,
-      input.dateId,
-      input.showtime,
-      existingExtra,
-    );
-    const seatLookup = new Map(auditoriumSeats.map((s) => [s.id, s]));
-    const conflictedSeats = input.seatIds.filter((id) => {
-      const seat = seatLookup.get(id);
-      return !seat || seat.isBooked;
-    });
-
-    if (conflictedSeats.length > 0) {
-      return {
-        ok: false,
-        status: 409,
-        error: `Seats ${conflictedSeats.join(', ')} were just booked or held by another guest. Please choose different seats.`,
-        conflictedSeats,
-      };
-    }
-
-    const bookedSeats = input.seatIds.map((id) => seatLookup.get(id)!);
-    const addons = resolveAddonSelections(input.addonQuantities);
-    const summary = calculateBookingSummary(
-      bookedSeats,
-      input.addonQuantities,
-      input.promoCode,
-      Boolean(input.refundShieldEnabled),
-    );
-    const bookingCode = generateBookingCode(venue.id, movie.id, input.showtime, input.seatIds);
-    const pickupCode = addons.length > 0 ? generatePickupCode(bookingCode) : undefined;
-    const cashbackEarned = calculateWalletCashback(summary);
-
-    const ticket: ConfirmedTicket = {
-      bookingCode,
-      showtimeKey,
-      venueId: venue.id,
-      venueName: venue.name,
-      cityName: venue.cityName,
-      audiNumber: venue.audiNumber,
-      hallName: venue.hallName,
-      movieId: movie.id,
-      movieTitle: movie.title,
-      dateId: input.dateId,
-      dateLabel: input.dateLabel || input.dateId,
-      showtime: input.showtime,
-      seats: bookedSeats,
-      reclineMode: input.reclineMode,
-      addons,
-      pickupCode,
-      summary,
-      guest: input.guest,
-      paymentMethod: input.paymentMethod,
-      paymentDetailsLabel: input.paymentDetailsLabel,
-      paymentOrderId: input.paymentOrderId,
-      paymentId: input.paymentId,
-      paymentProvider: input.paymentProvider,
-      paymentMode: input.paymentMode,
-      issuedAt: new Date().toISOString(),
-      status: 'confirmed',
-      walletAmountUsed: walletApplied,
-      cashbackEarned,
-      transferStatus: 'none',
-      refundShieldEnabled: Boolean(summary.refundShieldEnabled),
-      refundShieldFee: summary.refundShieldFee ?? 0,
-    };
-
-    if (input.excludeHoldId) {
-      seatHolds.delete(input.excludeHoldId);
-    }
-
-    store.bookedByShowtime = {
-      ...store.bookedByShowtime,
-      [showtimeKey]: Array.from(
-        new Set([...(store.bookedByShowtime[showtimeKey] ?? []), ...input.seatIds]),
-      ),
-    };
-    store.bookings = [ticket, ...store.bookings].slice(0, 200);
-
-    if (walletApplied > 0) {
-      appendWalletTxn('debit', walletApplied, `Applied to booking ${bookingCode}`, bookingCode);
-    }
-    if (cashbackEarned > 0) {
-      appendWalletTxn(
-        'cashback',
-        cashbackEarned,
-        `5% CineVerse Cashback for ${bookingCode}`,
-        bookingCode,
-      );
-    }
-
-    saveStore(store);
-
-    return { ok: true, ticket };
-  };
-
-  app.get('/api/health', (_req, res) => {
-    res.json({
-      ok: true,
-      bookingsCount: store.bookings.length,
-      customMoviesCount: store.customMovies.length,
-      walletBalance: store.walletBalance,
-      paymentMode: paymentProvider.mode,
-      paymentProvider: paymentProvider.id,
-      paymentProviderLabel: paymentProvider.displayName,
-    });
   });
 
-  app.get('/api/state', (_req, res) => {
-    pruneExpired();
-    res.json({
-      bookedByShowtime: store.bookedByShowtime,
-      bookings: store.bookings,
-      walletBalance: store.walletBalance,
-      walletTransactions: store.walletTransactions,
-      customMovies: store.customMovies,
-      reviewsByMovie: store.reviewsByMovie,
-      watchlistMovieIds: store.watchlistMovieIds,
-      paymentMode: paymentProvider.mode,
-      paymentProvider: paymentProvider.id,
-      paymentProviderLabel: paymentProvider.displayName,
-    });
+  // Strict occupancy-only public state: ZERO guest PII, bookings, or wallet dumps
+  app.get('/api/state', async (_req, res) => {
+    try {
+      const occupancy = await store.getOccupancyState();
+      res.json({
+        ...occupancy,
+        paymentMode: paymentProvider.mode,
+        paymentProvider: paymentProvider.id,
+        paymentProviderLabel: paymentProvider.displayName,
+      });
+    } catch {
+      res.status(500).json({ error: 'Unable to load auditorium occupancy state.' });
+    }
   });
 
-  app.get('/api/wallet', (_req, res) => {
-    res.json({
-      walletBalance: store.walletBalance,
-      walletTransactions: store.walletTransactions,
-    });
+  // Admin-authenticated full bookings listing (never exposed via /api/state)
+  app.get('/api/bookings', async (req, res) => {
+    const auth = verifyAdminRequest(req, process.env);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const bookings = await store.listBookings();
+    res.json({ bookings });
   });
 
-  app.get('/api/movies', (_req, res) => {
-    res.json({ customMovies: store.customMovies });
+  // Fetch a single ticket by booking reference code
+  app.get('/api/bookings/:bookingCode', async (req, res) => {
+    const bookingCode = String(req.params.bookingCode ?? '').trim().toUpperCase();
+    if (!bookingCode || !/^[A-Z0-9-]{4,32}$/.test(bookingCode)) {
+      res.status(400).json({ error: 'Invalid booking code format.' });
+      return;
+    }
+    const ticket = await store.getBookingByCode(bookingCode);
+    if (!ticket) {
+      res.status(404).json({ error: `Booking "${bookingCode}" not found.` });
+      return;
+    }
+    res.json({ ticket });
+  });
+
+  app.get('/api/wallet', async (_req, res) => {
+    const wallet = await store.getWalletState();
+    res.json(wallet);
+  });
+
+  app.get('/api/movies', async (_req, res) => {
+    const customMovies = await store.listCustomMovies();
+    res.json({ customMovies });
   });
 
   // Partner Programming: publish a new movie or special screening into live inventory
-  app.post('/api/movies', (req, res) => {
+  app.post('/api/movies', async (req, res) => {
     const body = (req.body ?? {}) as Partial<CustomMovieInput>;
     const input: CustomMovieInput = {
       title: typeof body.title === 'string' ? body.title.trim() : '',
@@ -503,22 +282,25 @@ async function startServer() {
     }
 
     const movie = buildProgrammedMovieOption(input, crypto.randomBytes(2).toString('hex'));
-    store.customMovies = [movie, ...store.customMovies].slice(0, 30);
-    saveStore(store);
+    const customMovies = await store.saveCustomMovie(movie);
 
-    res.status(201).json({ movie, customMovies: store.customMovies });
+    res.status(201).json({ movie, customMovies });
   });
 
-  // Verified Viewer Ratings & Reviews
-  app.get('/api/movies/:movieId/reviews', (req, res) => {
+  // Verified Viewer Ratings & Reviews (public responses exclude bookingCode)
+  app.get('/api/movies/:movieId/reviews', async (req, res) => {
     const movieId = String(req.params.movieId ?? '').trim();
-    const reviews = store.reviewsByMovie[movieId] ?? [];
-    res.json({ movieId, reviews, summary: calculateReviewSummary(reviews) });
+    const reviews = await store.getReviewsForMovie(movieId);
+    res.json({
+      movieId,
+      reviews: reviews.map(({ bookingCode: _omit, ...pub }) => pub),
+      summary: calculateReviewSummary(reviews),
+    });
   });
 
-  app.post('/api/movies/:movieId/reviews', (req, res) => {
+  app.post('/api/movies/:movieId/reviews', async (req, res) => {
     const movieId = String(req.params.movieId ?? '').trim();
-    const movie = findMovieById(movieId);
+    const movie = await findMovieById(movieId);
     if (!movie) {
       res.status(404).json({ error: 'Movie not found.' });
       return;
@@ -537,7 +319,8 @@ async function startServer() {
     }
 
     // Server-side verification: grant Verified Ticket Buyer badge ONLY if an active/checked-in booking exists
-    const matchedBooking = store.bookings.find(
+    const allBookings = await store.listBookings();
+    const matchedBooking = allBookings.find(
       (b) =>
         b.movieId === movieId &&
         b.status !== 'cancelled' &&
@@ -557,40 +340,41 @@ async function startServer() {
       createdAt: new Date().toISOString(),
     };
 
-    const existing = store.reviewsByMovie[movieId] ?? [];
-    const updated = [review, ...existing].slice(0, 50);
-    store.reviewsByMovie = {
-      ...store.reviewsByMovie,
-      [movieId]: updated,
-    };
-    saveStore(store);
+    const reviewsByMovie = await store.saveMovieReview(review);
+    const updated = reviewsByMovie[movieId] ?? [review];
+    const publicReviewsByMovie = Object.fromEntries(
+      Object.entries(reviewsByMovie).map(([k, list]) => [
+        k,
+        list.map(({ bookingCode: _omit, ...pub }) => pub),
+      ]),
+    );
 
     res.status(201).json({
-      review,
-      reviews: updated,
-      reviewsByMovie: store.reviewsByMovie,
+      review: {
+        id: review.id,
+        movieId: review.movieId,
+        reviewerName: review.reviewerName,
+        rating: review.rating,
+        comment: review.comment,
+        isVerifiedBuyer: review.isVerifiedBuyer,
+        createdAt: review.createdAt,
+      },
+      reviews: updated.map(({ bookingCode: _omit, ...pub }) => pub),
+      reviewsByMovie: publicReviewsByMovie,
       summary: calculateReviewSummary(updated),
     });
   });
 
   // Watchlist / Remind Me toggle
-  app.post('/api/watchlist/toggle', (req, res) => {
+  app.post('/api/watchlist/toggle', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const movieId = typeof body.movieId === 'string' ? body.movieId.trim() : '';
-    if (!movieId || !findMovieById(movieId)) {
+    if (!movieId || !(await findMovieById(movieId))) {
       res.status(400).json({ error: 'Invalid movie ID for watchlist.' });
       return;
     }
-    const exists = store.watchlistMovieIds.includes(movieId);
-    store.watchlistMovieIds = exists
-      ? store.watchlistMovieIds.filter((id) => id !== movieId)
-      : [movieId, ...store.watchlistMovieIds].slice(0, 30);
-    saveStore(store);
-    res.json({
-      movieId,
-      saved: !exists,
-      watchlistMovieIds: store.watchlistMovieIds,
-    });
+    const result = await store.toggleWatchlist(movieId);
+    res.json({ movieId, saved: result.saved, watchlistMovieIds: result.watchlistMovieIds });
   });
 
   // Server-side AI Cinema Concierge & Smart Seat Matchmaker (@google/genai)
@@ -609,13 +393,15 @@ async function startServer() {
       return;
     }
 
-    const allMovies = [...store.customMovies, ...MOVIES];
+    const customMovies = await store.listCustomMovies();
+    const bookedByShowtime = await store.getAllBookedByShowtime();
+    const allMovies = [...customMovies, ...MOVIES];
     const smartFallback = buildSmartConciergeRecommendations({
       query,
       movies: allMovies,
       dateId,
       defaultCityId,
-      bookedByShowtime: store.bookedByShowtime,
+      bookedByShowtime,
     });
 
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
@@ -707,8 +493,6 @@ async function startServer() {
           movieId?: string;
           venueId?: string;
           showtime?: string;
-          reason?: string;
-          sightlineTip?: string;
           includeSnacks?: boolean;
           groupSize?: number;
         }>;
@@ -724,13 +508,9 @@ async function startServer() {
 
         const groupSize = Math.max(1, Math.min(4, Math.round(item.groupSize ?? 2)));
         const showKey = getShowtimeKey(venue.id, movie.id, dateId, showtime);
-        const seats = generateSeats(
-          venue.id,
-          movie.id,
-          dateId,
-          showtime,
-          new Set(store.bookedByShowtime[showKey] ?? []),
-        );
+        const heldSeats = await store.getActiveHeldSeats(showKey);
+        const unavailable = new Set([...(bookedByShowtime[showKey] ?? []), ...heldSeats]);
+        const seats = generateSeats(venue.id, movie.id, dateId, showtime, unavailable);
         const centerSeats = seats
           .filter((s) => !s.isBooked && s.block === 'center' && s.rowIndex >= 5 && s.rowIndex <= 9)
           .slice(0, groupSize);
@@ -771,9 +551,10 @@ async function startServer() {
           addonsLabel,
           promoCode,
           estimatedTotal: summary.total,
-          reason: matchingCandidate?.reason && addonsLabel === matchingCandidate.addonsLabel
-            ? `${movie.genre} in ${movie.format} (${movie.languages[0]}) — ${addonsLabel ? `${addonsLabel} + ${promoCode} at ` : ''}₹${summary.total.toLocaleString('en-IN')} total.`
-            : verifiedReason,
+          reason:
+            matchingCandidate?.reason && addonsLabel === matchingCandidate.addonsLabel
+              ? `${movie.genre} in ${movie.format} (${movie.languages[0]}) — ${addonsLabel ? `${addonsLabel} + ${promoCode} at ` : ''}₹${summary.total.toLocaleString('en-IN')} total.`
+              : verifiedReason,
           sightlineTip: verifiedSightline,
         });
       }
@@ -787,7 +568,8 @@ async function startServer() {
       const replyText = String(parsed.reply || smartFallback.reply)
         .replace(/\$/g, '₹')
         .slice(0, 260);
-      const replyHasStalePrice = /₹[\d,]+/.test(replyText) && !verifiedPrices.some((p) => replyText.includes(p));
+      const replyHasStalePrice =
+        /₹[\d,]+/.test(replyText) && !verifiedPrices.some((p) => replyText.includes(p));
 
       res.json({
         reply: replyHasStalePrice ? smartFallback.reply : replyText,
@@ -799,13 +581,16 @@ async function startServer() {
     }
   });
 
-  app.get('/api/analytics', (_req, res) => {
-    res.json(calculateBoxOfficeAnalytics(store.bookings, store.bookedByShowtime));
+  app.get('/api/analytics', async (_req, res) => {
+    const [bookings, bookedByShowtime] = await Promise.all([
+      store.listBookings(),
+      store.getAllBookedByShowtime(),
+    ]);
+    res.json(calculateBoxOfficeAnalytics(bookings, bookedByShowtime));
   });
 
-  // 10-minute atomic seat hold lock
-  app.post('/api/holds', (req, res) => {
-    pruneExpired();
+  // 7-minute transactional soft seat-hold TTL endpoints (create / release / expire)
+  app.post('/api/holds', async (req, res) => {
     const body = req.body as Record<string, unknown> | null;
     if (!body || typeof body !== 'object') {
       res.status(400).json({ error: 'Invalid hold payload.' });
@@ -819,9 +604,10 @@ async function startServer() {
     const seatIds = sanitizeSeatIds(body.seatIds);
     const existingHoldId =
       typeof body.holdId === 'string' && body.holdId.trim().length > 0 ? body.holdId.trim() : null;
+    const cloudBookedSeatIds = sanitizeSeatIds(body.cloudBookedSeatIds).slice(0, 204);
 
     const venue = VENUES.find((v) => v.id === venueId);
-    const movie = findMovieById(movieId);
+    const movie = await findMovieById(movieId);
     if (!venue || !movie || !SHOWTIMES.includes(showtime as (typeof SHOWTIMES)[number])) {
       res.status(400).json({ error: 'Selected venue, movie, or showtime is invalid.' });
       return;
@@ -835,46 +621,58 @@ async function startServer() {
       return;
     }
 
-    const showtimeKey = getShowtimeKey(venue.id, movie.id, dateId, showtime);
-    const heldByOthers = getHeldSeatsExcluding(showtimeKey, existingHoldId);
-    const bookedOrHeld = new Set([
-      ...(store.bookedByShowtime[showtimeKey] ?? []),
-      ...heldByOthers,
-    ]);
-    const seats = generateSeats(venue.id, movie.id, dateId, showtime, bookedOrHeld);
-    const seatMap = new Map(seats.map((s) => [s.id, s]));
-    const conflicted = seatIds.filter((id) => !seatMap.get(id) || seatMap.get(id)!.isBooked);
-
-    if (conflicted.length > 0) {
+    // Validate seat IDs exist in the auditorium layout (static pre-seeded booked seats)
+    const staticLayout = generateSeats(venue.id, movie.id, dateId, showtime, new Set());
+    const staticMap = new Map(staticLayout.map((s) => [s.id, s]));
+    const staticConflict = seatIds.filter((id) => !staticMap.get(id) || staticMap.get(id)!.isBooked);
+    if (staticConflict.length > 0) {
       res.status(409).json({
-        error: `Seats ${conflicted.join(', ')} are currently unavailable.`,
-        conflictedSeats: conflicted,
+        error: `Seats ${staticConflict.join(', ')} are currently unavailable.`,
+        conflictedSeats: staticConflict,
       });
       return;
     }
 
-    const holdId = existingHoldId || `hold_${crypto.randomBytes(8).toString('hex')}`;
-    const expiresAt = Date.now() + HOLD_DURATION_MS;
-    seatHolds.set(holdId, { holdId, showtimeKey, seatIds, expiresAt });
+    const result = await store.acquireSeatHold({
+      movieId: movie.id,
+      venueId: venue.id,
+      dateId,
+      timeSlot: showtime,
+      seatIds,
+      holdId: existingHoldId,
+      cloudBookedSeatIds,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({
+        error: result.error,
+        conflictedSeats: result.conflictedSeats,
+      });
+      return;
+    }
 
     res.status(201).json({
-      holdId,
-      showtimeKey,
-      seatIds,
-      expiresAt,
-      durationSeconds: Math.round(HOLD_DURATION_MS / 1000),
+      holdId: result.holdId,
+      showtimeKey: result.showtimeKey,
+      seatIds: result.seatIds,
+      expiresAt: result.expiresAt,
+      durationSeconds: result.durationSeconds,
     });
   });
 
-  app.delete('/api/holds/:holdId', (req, res) => {
-    const holdId = String(req.params.holdId ?? '').trim();
-    if (holdId) seatHolds.delete(holdId);
-    res.json({ ok: true });
+  app.post('/api/holds/expire', async (_req, res) => {
+    const result = await store.expireHolds();
+    res.json({ ok: true, ...result, holdDurationSeconds: SEAT_HOLD_TTL_SECONDS });
   });
 
-  // Step 1: Server-validated order creation (supports full/partial CineVerse Cash Wallet + UPI/Card)
+  app.delete('/api/holds/:holdId', async (req, res) => {
+    const holdId = String(req.params.holdId ?? '').trim();
+    const result = holdId ? await store.releaseSeatHold(holdId) : { releasedCount: 0 };
+    res.json({ ok: true, ...result });
+  });
+
+  // Step 1: Server-validated order creation with Idempotency-Key protection
   app.post('/api/payments/create-order', async (req, res) => {
-    pruneExpired();
     const body = req.body as Record<string, unknown> | null;
     if (!body || typeof body !== 'object') {
       res.status(400).json({ error: 'Invalid order payload.' });
@@ -907,7 +705,7 @@ async function startServer() {
         : undefined;
 
     const venue = VENUES.find((v) => v.id === venueId);
-    const movie = findMovieById(movieId);
+    const movie = await findMovieById(movieId);
     if (!venue || !movie || !SHOWTIMES.includes(showtime as (typeof SHOWTIMES)[number])) {
       res.status(400).json({ error: 'Selected movie, venue, or showtime is invalid.' });
       return;
@@ -921,7 +719,7 @@ async function startServer() {
       return;
     }
 
-    const seatIds = sanitizeSeatIds(body.seatIds);
+    const seatIds = sanitizeSeatIds(body.seatIds).sort();
     if (seatIds.length === 0 || seatIds.length > 8) {
       res.status(400).json({ error: 'Please select between 1 and 8 valid seats.' });
       return;
@@ -942,28 +740,75 @@ async function startServer() {
 
     const addonQuantities = sanitizeAddons(body.addonQuantities);
     const cloudBooked = sanitizeSeatIds(body.cloudBookedSeatIds).slice(0, 204);
+
+    // Check idempotency key before acquiring holds or calling payment providers
+    const idempotencyKey = extractIdempotencyKey(req, body);
+    const requestHash = hashIdempotencyPayload({
+      venueId,
+      movieId,
+      dateId,
+      showtime,
+      seatIds,
+      addonQuantities,
+      promoCode: rawPromo.toUpperCase(),
+      refundShieldEnabled,
+      useWallet,
+      walletAmountRequested: walletAmountRequested ?? null,
+      paymentMethod,
+      guestEmail: guest.email.toLowerCase(),
+    });
+
+    if (idempotencyKey) {
+      const existingIdem = await store.getIdempotencyRecord('create_order', idempotencyKey);
+      if (existingIdem) {
+        if (existingIdem.requestHash !== requestHash) {
+          res.status(409).json({
+            error: 'Idempotency-Key was already used with different order parameters.',
+          });
+          return;
+        }
+        res.setHeader('Idempotency-Replayed', 'true');
+        res.status(existingIdem.responseStatus).json({
+          ...existingIdem.responseBody,
+          idempotentReplay: true,
+        });
+        return;
+      }
+    }
+
     const showtimeKey = getShowtimeKey(venue.id, movie.id, dateId, showtime);
-
-    const heldByOthers = getHeldSeatsExcluding(showtimeKey, holdId);
-    const unavailable = new Set([
-      ...(store.bookedByShowtime[showtimeKey] ?? []),
-      ...cloudBooked,
-      ...heldByOthers,
-    ]);
-    const auditoriumSeats = generateSeats(venue.id, movie.id, dateId, showtime, unavailable);
-    const seatLookup = new Map(auditoriumSeats.map((s) => [s.id, s]));
-    const conflicted = seatIds.filter((id) => !seatLookup.get(id) || seatLookup.get(id)!.isBooked);
-
-    if (conflicted.length > 0) {
+    const staticLayout = generateSeats(venue.id, movie.id, dateId, showtime, new Set());
+    const staticMap = new Map(staticLayout.map((s) => [s.id, s]));
+    const staticConflict = seatIds.filter((id) => !staticMap.get(id) || staticMap.get(id)!.isBooked);
+    if (staticConflict.length > 0) {
       res.status(409).json({
-        error: `Seats ${conflicted.join(', ')} were just booked or held. Please pick different seats.`,
-        conflictedSeats: conflicted,
-        bookedByShowtime: store.bookedByShowtime,
+        error: `Seats ${staticConflict.join(', ')} are unavailable.`,
+        conflictedSeats: staticConflict,
+        bookedByShowtime: await store.getAllBookedByShowtime(),
       });
       return;
     }
 
-    const selectedSeats = seatIds.map((id) => seatLookup.get(id)!);
+    // Acquire/refresh the 7-minute soft hold transactionally keyed by (movieId, venueId, dateId, timeSlot, seatId)
+    const holdOutcome = await store.acquireSeatHold({
+      movieId: movie.id,
+      venueId: venue.id,
+      dateId,
+      timeSlot: showtime,
+      seatIds,
+      holdId,
+      cloudBookedSeatIds: cloudBooked,
+    });
+    if (!holdOutcome.ok) {
+      res.status(409).json({
+        error: holdOutcome.error,
+        conflictedSeats: holdOutcome.conflictedSeats,
+        bookedByShowtime: await store.getAllBookedByShowtime(),
+      });
+      return;
+    }
+
+    const selectedSeats = seatIds.map((id) => staticMap.get(id)!);
     const ticketSubtotal = selectedSeats.reduce((sum, s) => sum + s.price, 0);
     const addonsSubtotal = resolveAddonSelections(addonQuantities).reduce(
       (sum, a) => sum + a.lineTotal,
@@ -976,6 +821,7 @@ async function startServer() {
       return;
     }
 
+    const wallet = await store.getWalletState();
     const summary = calculateBookingSummary(
       selectedSeats,
       addonQuantities,
@@ -984,20 +830,10 @@ async function startServer() {
     );
     const walletCalc = computeWalletApplication(
       summary.total,
-      store.walletBalance,
+      wallet.walletBalance,
       useWallet,
       walletAmountRequested,
     );
-
-    // Refresh/create hold for checkout session
-    const activeHoldId = holdId || `hold_${crypto.randomBytes(8).toString('hex')}`;
-    const holdExpiresAt = Date.now() + HOLD_DURATION_MS;
-    seatHolds.set(activeHoldId, {
-      holdId: activeHoldId,
-      showtimeKey,
-      seatIds,
-      expiresAt: holdExpiresAt,
-    });
 
     const expiresAt = Date.now() + ORDER_TTL_MS;
 
@@ -1011,8 +847,9 @@ async function startServer() {
         .update(`token|${orderId}|${showtimeKey}|${walletCalc.walletApplied}|${expiresAt}`)
         .digest('hex');
 
-      const pendingOrder: PendingPaymentOrder = {
+      const pendingOrder: PendingPaymentOrderRecord = {
         orderId,
+        idempotencyKey,
         provider: 'cineverse_wallet',
         mode: 'sandbox',
         orderToken,
@@ -1039,16 +876,16 @@ async function startServer() {
         guest,
         paymentMethod: 'CineVerse Cash Wallet',
         paymentDetailsLabel: `CineVerse Cash (₹${walletCalc.walletApplied})`,
-        holdId: activeHoldId,
+        holdId: holdOutcome.holdId,
         amountInr: 0,
         amountPaise: 0,
         totalOrderInr: summary.total,
         expiresAt,
         consumed: false,
       };
-      pendingOrders.set(orderId, pendingOrder);
+      await store.savePendingOrder(pendingOrder);
 
-      res.status(201).json({
+      const responseBody = {
         orderId,
         provider: 'cineverse_wallet',
         mode: 'sandbox',
@@ -1063,15 +900,30 @@ async function startServer() {
         orderToken,
         summary,
         promoApplied: promoCheck.code,
-        holdId: activeHoldId,
-        holdExpiresAt,
+        holdId: holdOutcome.holdId,
+        holdExpiresAt: holdOutcome.expiresAt,
+        holdDurationSeconds: holdOutcome.durationSeconds,
         sandboxPaymentId: txnRef,
         sandboxSignature: signature,
-      });
+      };
+
+      if (idempotencyKey) {
+        await store.saveIdempotencyRecord({
+          scope: 'create_order',
+          idempotencyKey,
+          requestHash,
+          responseStatus: 201,
+          responseBody,
+          createdAt: Date.now(),
+          expiresAt: Date.now() + IDEMPOTENCY_TTL_MS,
+        });
+      }
+
+      res.status(201).json(responseBody);
       return;
     }
 
-    // Case B: Full or split payment via active payment provider adapter (sandbox_upi / razorpay / cashfree / phonepe)
+    // Case B: Full or split payment via active payment provider adapter
     const remainingPaise = Math.max(100, Math.round(walletCalc.remainingPayable * 100));
     const effectivePaymentMethod =
       walletCalc.walletApplied > 0 ? `${paymentMethod} + Wallet` : paymentMethod;
@@ -1106,8 +958,9 @@ async function startServer() {
       return;
     }
 
-    const pendingOrder: PendingPaymentOrder = {
+    const pendingOrder: PendingPaymentOrderRecord = {
       orderId: orderResult.orderId,
+      idempotencyKey,
       provider: orderResult.provider,
       mode: orderResult.mode,
       orderToken: orderResult.orderToken,
@@ -1133,16 +986,16 @@ async function startServer() {
       guest,
       paymentMethod: effectivePaymentMethod,
       paymentDetailsLabel: effectiveDetailsLabel,
-      holdId: activeHoldId,
+      holdId: holdOutcome.holdId,
       amountInr: walletCalc.remainingPayable,
       amountPaise: remainingPaise,
       totalOrderInr: summary.total,
       expiresAt: orderResult.expiresAt,
       consumed: false,
     };
-    pendingOrders.set(orderResult.orderId, pendingOrder);
+    await store.savePendingOrder(pendingOrder);
 
-    res.status(201).json({
+    const responseBody = {
       orderId: orderResult.orderId,
       provider: orderResult.provider,
       mode: orderResult.mode,
@@ -1160,16 +1013,30 @@ async function startServer() {
       upiQrData: orderResult.upiQrData,
       summary,
       promoApplied: promoCheck.code,
-      holdId: activeHoldId,
-      holdExpiresAt,
+      holdId: holdOutcome.holdId,
+      holdExpiresAt: holdOutcome.expiresAt,
+      holdDurationSeconds: holdOutcome.durationSeconds,
       sandboxPaymentId: orderResult.sandboxPaymentId,
       sandboxSignature: orderResult.sandboxSignature,
-    });
+    };
+
+    if (idempotencyKey) {
+      await store.saveIdempotencyRecord({
+        scope: 'create_order',
+        idempotencyKey,
+        requestHash,
+        responseStatus: 201,
+        responseBody,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + IDEMPOTENCY_TTL_MS,
+      });
+    }
+
+    res.status(201).json(responseBody);
   });
 
-  // Step 2: Verify signed order + commit ticket + atomic wallet debit & 5% cashback credit
+  // Step 2: Verify signed order + idempotent transactional commit + atomic wallet debit & 5% cashback
   app.post('/api/payments/verify', async (req, res) => {
-    pruneExpired();
     const body = req.body as Record<string, unknown> | null;
     if (!body || typeof body !== 'object') {
       res.status(400).json({ error: 'Invalid verification payload.' });
@@ -1194,17 +1061,47 @@ async function startServer() {
       return;
     }
 
-    const order = pendingOrders.get(orderId);
+    const idemKey = extractIdempotencyKey(req, body) || `verify:${orderId}`;
+    const idemHash = hashIdempotencyPayload({ orderId, paymentId });
+    const existingVerifyIdem = await store.getIdempotencyRecord('verify_payment', idemKey);
+    if (existingVerifyIdem) {
+      if (existingVerifyIdem.requestHash !== idemHash) {
+        res.status(409).json({ error: 'Idempotency-Key already used for a different payment order.' });
+        return;
+      }
+      res.setHeader('Idempotency-Replayed', 'true');
+      res.status(200).json({
+        ...existingVerifyIdem.responseBody,
+        idempotentReplay: true,
+      });
+      return;
+    }
+
+    const order = await store.getPendingOrder(orderId);
     if (!order) {
       res.status(404).json({ error: 'Payment order expired or not found. Please try again.' });
       return;
     }
-    if (order.consumed) {
-      res.status(409).json({ error: 'Payment order has already been processed.' });
-      return;
+
+    // If order was already consumed by an earlier retry, replay the exact committed ticket
+    if (order.consumed && order.committedBookingCode) {
+      const existingTicket = await store.getBookingByCode(order.committedBookingCode);
+      if (existingTicket) {
+        const wallet = await store.getWalletState();
+        const bookedByShowtime = await store.getAllBookedByShowtime();
+        res.setHeader('Idempotency-Replayed', 'true');
+        res.status(200).json({
+          ticket: existingTicket,
+          bookedByShowtime,
+          walletBalance: wallet.walletBalance,
+          walletTransactions: wallet.walletTransactions,
+          idempotentReplay: true,
+        });
+        return;
+      }
     }
+
     if (order.expiresAt <= Date.now()) {
-      pendingOrders.delete(orderId);
       res.status(410).json({ error: 'Payment order expired. Please start checkout again.' });
       return;
     }
@@ -1220,8 +1117,8 @@ async function startServer() {
         .digest('hex');
       const expectedSig = signWalletOrder(orderId, paymentId, order.showtimeKey, order.walletApplied);
       if (
-        !timingSafeHexEqual(orderToken, expectedToken) ||
-        !timingSafeHexEqual(signature, expectedSig)
+        !timingSafeStringEqual(orderToken, expectedToken) ||
+        !timingSafeStringEqual(signature, expectedSig)
       ) {
         res.status(400).json({ error: 'Invalid wallet order signature.' });
         return;
@@ -1248,17 +1145,50 @@ async function startServer() {
       verifiedMode = verification.mode;
     }
 
-    const committed = commitTicket({
-      venueId: order.venueId,
-      movieId: order.movieId,
+    const venue = VENUES.find((v) => v.id === order.venueId);
+    const movie = await findMovieById(order.movieId);
+    if (!venue || !movie) {
+      res.status(400).json({ error: 'Selected venue or movie is no longer available.' });
+      return;
+    }
+
+    const auditoriumSeats = generateSeats(venue.id, movie.id, order.dateId, order.showtime, new Set());
+    const seatLookup = new Map(auditoriumSeats.map((s) => [s.id, s]));
+    const bookedSeats = order.seatIds.map((id) => seatLookup.get(id)).filter((s): s is NonNullable<typeof s> => Boolean(s));
+    if (bookedSeats.length !== order.seatIds.length) {
+      res.status(409).json({ error: 'One or more requested seats are no longer valid.' });
+      return;
+    }
+
+    const addons = resolveAddonSelections(order.addonQuantities);
+    const summary = calculateBookingSummary(
+      bookedSeats,
+      order.addonQuantities,
+      order.promoCode,
+      Boolean(order.refundShieldEnabled),
+    );
+    const bookingCode = generateBookingCode(venue.id, movie.id, order.showtime, order.seatIds);
+    const pickupCode = addons.length > 0 ? generatePickupCode(bookingCode) : undefined;
+    const cashbackEarned = calculateWalletCashback(summary);
+
+    const ticket: ConfirmedTicket = {
+      bookingCode,
+      showtimeKey: order.showtimeKey,
+      venueId: venue.id,
+      venueName: venue.name,
+      cityName: venue.cityName,
+      audiNumber: venue.audiNumber,
+      hallName: venue.hallName,
+      movieId: movie.id,
+      movieTitle: movie.title,
       dateId: order.dateId,
-      dateLabel: order.dateLabel,
+      dateLabel: order.dateLabel || order.dateId,
       showtime: order.showtime,
-      seatIds: order.seatIds,
+      seats: bookedSeats,
       reclineMode: order.reclineMode,
-      addonQuantities: order.addonQuantities,
-      promoCode: order.promoCode,
-      refundShieldEnabled: order.refundShieldEnabled,
+      addons,
+      pickupCode,
+      summary,
       guest: order.guest,
       paymentMethod: order.paymentMethod,
       paymentDetailsLabel: order.paymentDetailsLabel,
@@ -1266,43 +1196,66 @@ async function startServer() {
       paymentId: verifiedTxnRef,
       paymentProvider: verifiedProvider,
       paymentMode: verifiedMode,
-      walletApplied: order.walletApplied,
-      cloudBookedSeatIds: cloudBooked,
+      issuedAt: new Date().toISOString(),
+      status: 'confirmed',
+      walletAmountUsed: order.walletApplied,
+      cashbackEarned,
+      transferStatus: 'none',
+      refundShieldEnabled: Boolean(summary.refundShieldEnabled),
+      refundShieldFee: summary.refundShieldFee ?? 0,
+    };
+
+    const committed = await store.commitBookingTransaction({
+      orderId,
+      ticket,
+      movieId: movie.id,
+      venueId: venue.id,
+      dateId: order.dateId,
+      timeSlot: order.showtime,
+      seatIds: order.seatIds,
       excludeHoldId: order.holdId,
+      walletApplied: order.walletApplied,
+      cashbackEarned,
+      cloudBookedSeatIds: cloudBooked,
+      idempotencyScope: 'verify_payment',
+      idempotencyKey: idemKey,
+      idempotencyHash: idemHash,
     });
 
     if (!committed.ok) {
       res.status(committed.status).json({
         error: committed.error,
         conflictedSeats: committed.conflictedSeats,
-        bookedByShowtime: store.bookedByShowtime,
+        bookedByShowtime: await store.getAllBookedByShowtime(),
       });
       return;
     }
 
-    order.consumed = true;
-    res.status(201).json({
+    if (committed.idempotentReplay) {
+      res.setHeader('Idempotency-Replayed', 'true');
+    }
+
+    res.status(committed.idempotentReplay ? 200 : 201).json({
       ticket: committed.ticket,
-      bookedByShowtime: store.bookedByShowtime,
-      bookings: store.bookings,
-      walletBalance: store.walletBalance,
-      walletTransactions: store.walletTransactions,
+      bookedByShowtime: committed.bookedByShowtime,
+      walletBalance: committed.walletBalance,
+      walletTransactions: committed.walletTransactions,
+      idempotentReplay: committed.idempotentReplay,
     });
   });
 
   // Self-serve Cancel & Refund Engine (atomic seat release + optional instant wallet refund)
-  app.post('/api/bookings/:bookingCode/cancel', (req, res) => {
+  app.post('/api/bookings/:bookingCode/cancel', async (req, res) => {
     const bookingCode = String(req.params.bookingCode ?? '').trim().toUpperCase();
     const body = (req.body ?? {}) as Record<string, unknown>;
     const refundMethod = body.refundMethod === 'original' ? 'original' : 'wallet';
 
-    const idx = store.bookings.findIndex((b) => b.bookingCode.toUpperCase() === bookingCode);
-    if (idx === -1) {
+    const ticket = await store.getBookingByCode(bookingCode);
+    if (!ticket) {
       res.status(404).json({ error: `Booking "${bookingCode}" not found.` });
       return;
     }
 
-    const ticket = store.bookings[idx];
     const eligibility = checkCancellationEligibility(ticket, new Date());
     if (!eligibility.eligible) {
       res.status(409).json({ error: eligibility.reason || 'Booking is not eligible for cancellation.' });
@@ -1311,69 +1264,37 @@ async function startServer() {
 
     const refund = calculateRefundBreakdown(ticket.summary);
     const cancelledAt = new Date().toISOString();
-    const seatIdsToRelease = new Set(ticket.seats.map((s) => s.id));
-
-    // Atomically release seats back into showtime inventory
-    const currentLocked = store.bookedByShowtime[ticket.showtimeKey] ?? [];
-    const remainingLocked = currentLocked.filter((id) => !seatIdsToRelease.has(id));
-    if (remainingLocked.length > 0) {
-      store.bookedByShowtime = {
-        ...store.bookedByShowtime,
-        [ticket.showtimeKey]: remainingLocked,
-      };
-    } else {
-      const nextBooked = { ...store.bookedByShowtime };
-      delete nextBooked[ticket.showtimeKey];
-      store.bookedByShowtime = nextBooked;
-    }
-
-    const updatedTicket: ConfirmedTicket = {
-      ...ticket,
-      status: 'cancelled',
-      cancelledAt,
+    const cancelled = await store.cancelBookingTransaction({
+      bookingCode: ticket.bookingCode,
       refundMethod,
       refundAmount: refund.refundableAmount,
-      refundStatus: refundMethod === 'wallet' ? 'credited_to_wallet' : 'refund_initiated',
-      transferCode: null,
-      transferStatus: ticket.transferStatus === 'pending' ? 'revoked' : ticket.transferStatus,
-    };
-
-    store.bookings = store.bookings.map((b, i) => (i === idx ? updatedTicket : b));
-
-    if (refundMethod === 'wallet' && refund.refundableAmount > 0) {
-      appendWalletTxn(
-        'refund',
-        refund.refundableAmount,
-        `Instant refund for cancelled pass ${ticket.bookingCode}`,
-        ticket.bookingCode,
-      );
+      cancelledAt,
+    });
+    if (!cancelled.ok) {
+      res.status(cancelled.status).json({ error: cancelled.error });
+      return;
     }
 
-    saveStore(store);
-
     res.json({
-      ticket: updatedTicket,
+      ticket: cancelled.ticket,
       refund,
-      bookedByShowtime: store.bookedByShowtime,
-      bookings: store.bookings,
-      walletBalance: store.walletBalance,
-      walletTransactions: store.walletTransactions,
+      bookedByShowtime: cancelled.bookedByShowtime,
+      walletBalance: cancelled.walletBalance,
+      walletTransactions: cancelled.walletTransactions,
     });
   });
 
   // Ticket Transfer: generate or revoke a one-time transfer code
-  app.post('/api/bookings/:bookingCode/transfer', (req, res) => {
+  app.post('/api/bookings/:bookingCode/transfer', async (req, res) => {
     const bookingCode = String(req.params.bookingCode ?? '').trim().toUpperCase();
     const body = (req.body ?? {}) as Record<string, unknown>;
     const action = body.action === 'revoke' ? 'revoke' : 'create';
 
-    const idx = store.bookings.findIndex((b) => b.bookingCode.toUpperCase() === bookingCode);
-    if (idx === -1) {
+    const ticket = await store.getBookingByCode(bookingCode);
+    if (!ticket) {
       res.status(404).json({ error: `Booking "${bookingCode}" not found.` });
       return;
     }
-
-    const ticket = store.bookings[idx];
     if (ticket.status === 'cancelled') {
       res.status(409).json({ error: 'Cancelled tickets cannot be transferred.' });
       return;
@@ -1383,35 +1304,22 @@ async function startServer() {
       return;
     }
 
-    let updatedTicket: ConfirmedTicket;
-    if (action === 'revoke') {
-      updatedTicket = {
-        ...ticket,
-        transferCode: null,
-        transferStatus: 'revoked',
-      };
-    } else {
-      const code = generateTransferCode(crypto.randomBytes(6).toString('hex'));
-      updatedTicket = {
-        ...ticket,
-        transferCode: code,
-        transferStatus: 'pending',
-        transferCreatedAt: new Date().toISOString(),
-      };
-    }
+    const updatedTicket: ConfirmedTicket =
+      action === 'revoke'
+        ? { ...ticket, transferCode: null, transferStatus: 'revoked' }
+        : {
+            ...ticket,
+            transferCode: generateTransferCode(crypto.randomBytes(6).toString('hex')),
+            transferStatus: 'pending',
+            transferCreatedAt: new Date().toISOString(),
+          };
 
-    store.bookings = store.bookings.map((b, i) => (i === idx ? updatedTicket : b));
-    saveStore(store);
-
-    res.json({
-      ticket: updatedTicket,
-      transferCode: updatedTicket.transferCode,
-      bookings: store.bookings,
-    });
+    await store.updateBooking(updatedTicket);
+    res.json({ ticket: updatedTicket, transferCode: updatedTicket.transferCode });
   });
 
   // Ticket Transfer: claim a pending one-time transfer code cleanly
-  app.post('/api/transfers/claim', (req, res) => {
+  app.post('/api/transfers/claim', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const code = typeof body.transferCode === 'string' ? body.transferCode.trim().toUpperCase() : '';
     const rawRecipient =
@@ -1435,17 +1343,16 @@ async function startServer() {
       return;
     }
 
-    const idx = store.bookings.findIndex(
+    const allBookings = await store.listBookings();
+    const ticket = allBookings.find(
       (b) => b.transferCode?.toUpperCase() === code && b.transferStatus === 'pending',
     );
-    if (idx === -1) {
+    if (!ticket) {
       res.status(404).json({
         error: 'Transfer code is invalid, already claimed, or revoked by the original holder.',
       });
       return;
     }
-
-    const ticket = store.bookings[idx];
     if (ticket.status === 'cancelled' || ticket.checkedInAt) {
       res.status(409).json({ error: 'This ticket is no longer eligible for transfer.' });
       return;
@@ -1460,48 +1367,30 @@ async function startServer() {
       transferStatus: 'claimed',
     };
 
-    store.bookings = store.bookings.map((b, i) => (i === idx ? updatedTicket : b));
-    saveStore(store);
-
-    res.json({
-      ticket: updatedTicket,
-      bookings: store.bookings,
-    });
+    await store.updateBooking(updatedTicket);
+    res.json({ ticket: updatedTicket });
   });
 
   // Cinema Gate QR Scanner (Staff Mode) — real-time validation + duplicate scan prevention
-  app.post('/api/gate/scan', (req, res) => {
+  app.post('/api/gate/scan', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const rawCode = typeof body.bookingCode === 'string' ? body.bookingCode.trim() : '';
-    // Support pasting full QR payload string "CV3D|CV3D-XXXXXX|..." or plain booking code
     const extractedCode = rawCode.includes('|')
       ? (rawCode.split('|')[1] || rawCode).trim().toUpperCase()
       : rawCode.toUpperCase();
 
-    const idx = store.bookings.findIndex((b) => b.bookingCode.toUpperCase() === extractedCode);
-    const ticket = idx >= 0 ? store.bookings[idx] : null;
+    const ticket = extractedCode ? await store.getBookingByCode(extractedCode) : null;
     const nowIso = new Date().toISOString();
     const evaluation = evaluateGateScan(ticket, extractedCode, nowIso);
 
-    if (evaluation.status === 'VALID_ENTRY' && idx >= 0) {
-      const checkedInTicket: ConfirmedTicket = {
-        ...store.bookings[idx],
-        checkedInAt: nowIso,
-      };
-      store.bookings = store.bookings.map((b, i) => (i === idx ? checkedInTicket : b));
-      saveStore(store);
-      res.json({
-        ...evaluation,
-        ticket: checkedInTicket,
-        bookings: store.bookings,
-      });
+    if (evaluation.status === 'VALID_ENTRY' && ticket) {
+      const checkedInTicket: ConfirmedTicket = { ...ticket, checkedInAt: nowIso };
+      await store.updateBooking(checkedInTicket);
+      res.json({ ...evaluation, ticket: checkedInTicket });
       return;
     }
 
-    res.status(evaluation.status === 'NOT_FOUND' ? 404 : 200).json({
-      ...evaluation,
-      bookings: store.bookings,
-    });
+    res.status(evaluation.status === 'NOT_FOUND' ? 404 : 200).json(evaluation);
   });
 
   // Gateway-agnostic webhook endpoint for live gateways
@@ -1530,8 +1419,21 @@ async function startServer() {
     });
   });
 
-  // Gated Admin/Developer demo reset requiring explicit confirmation token
-  app.post('/api/demo/reset', (req, res) => {
+  // Strictly gated Admin/Developer demo reset: requires non-production OR ALLOW_DEMO_RESET=true + ADMIN_API_TOKEN + confirmReset: "RESET"
+  app.post('/api/demo/reset', async (req, res) => {
+    if (!isDemoResetEnvAllowed(process.env)) {
+      res.status(403).json({
+        error: 'Demo reset is disabled in production. Set ALLOW_DEMO_RESET=true explicitly to allow it.',
+      });
+      return;
+    }
+
+    const auth = verifyAdminRequest(req, process.env);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+
     const body = (req.body ?? {}) as Record<string, unknown>;
     const confirmReset = typeof body.confirmReset === 'string' ? body.confirmReset.trim() : '';
     if (confirmReset !== 'RESET') {
@@ -1540,16 +1442,12 @@ async function startServer() {
       });
       return;
     }
-    store = emptyStore();
-    seatHolds.clear();
-    pendingOrders.clear();
-    saveStore(store);
+
+    await store.resetAll();
     res.json({
       ok: true,
       bookedByShowtime: {},
-      bookings: [],
-      walletBalance: 0,
-      walletTransactions: [],
+      heldByShowtime: {},
       customMovies: [],
       reviewsByMovie: {},
       watchlistMovieIds: [],
@@ -1574,7 +1472,7 @@ async function startServer() {
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, '0.0.0.0', () => {
     console.log(
-      `CineVerse 3D full-stack server running on http://0.0.0.0:${port} (paymentProvider=${paymentProvider.id}, mode=${paymentProvider.mode})`,
+      `CineVerse 3D full-stack server running on http://0.0.0.0:${port} (dbDriver=${store.driver}, holdTtl=${SEAT_HOLD_TTL_SECONDS}s, paymentProvider=${paymentProvider.id}, mode=${paymentProvider.mode})`,
     );
   });
 }

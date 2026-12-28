@@ -27,18 +27,22 @@ const STORAGE_BOOKED_KEY = 'cineverse3d_booked_seats_in_v1';
 const STORAGE_TICKETS_KEY = 'cineverse3d_booking_history_v1';
 const STORAGE_WALLET_KEY = 'cineverse3d_wallet_v1';
 const STORAGE_MOVIES_KEY = 'cineverse3d_custom_movies_v1';
-
 const STORAGE_REVIEWS_KEY = 'cineverse3d_reviews_v1';
 const STORAGE_WATCHLIST_KEY = 'cineverse3d_watchlist_v1';
 
+export const SOFT_HOLD_DURATION_MS = 7 * 60 * 1000; // 7 minutes
+
 export interface PersistedBookingState {
   bookedByShowtime: Record<string, string[]>;
+  heldByShowtime?: Record<string, string[]>;
   bookings: ConfirmedTicket[];
   walletBalance: number;
   walletTransactions: WalletTransaction[];
   customMovies: MovieOption[];
   reviewsByMovie?: Record<string, MovieReview[]>;
   watchlistMovieIds?: string[];
+  dbDriver?: 'sqlite' | 'postgres' | 'firestore';
+  holdDurationSeconds?: number;
   paymentProvider?: string;
   paymentMode?: 'live' | 'sandbox';
   paymentProviderLabel?: string;
@@ -49,6 +53,7 @@ export interface SeatHoldSession {
   showtimeKey: string;
   seatIds: string[];
   expiresAt: number;
+  durationSeconds?: number;
 }
 
 export interface CreateBookingInput {
@@ -70,6 +75,7 @@ export interface CreateBookingInput {
   useWallet?: boolean;
   walletAmountRequested?: number;
   holdId?: string | null;
+  idempotencyKey?: string | null;
   guest: GuestDetails;
   paymentMethod: string;
   paymentDetailsLabel?: string;
@@ -95,8 +101,10 @@ export interface PaymentOrderResponse {
   promoApplied: string | null;
   holdId: string;
   holdExpiresAt: number;
+  holdDurationSeconds?: number;
   sandboxPaymentId?: string;
   sandboxSignature?: string;
+  idempotentReplay?: boolean;
 }
 
 export class SeatConflictError extends Error {
@@ -107,6 +115,23 @@ export class SeatConflictError extends Error {
     this.name = 'SeatConflictError';
     this.conflictedSeats = conflictedSeats;
   }
+}
+
+function generateIdempotencyKey(prefix: string): string {
+  const bytes = new Uint8Array(12);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${prefix}_${hex}`;
+}
+
+function upsertTicketList(list: ConfirmedTicket[], ticket: ConfirmedTicket): ConfirmedTicket[] {
+  const idx = list.findIndex((t) => t.bookingCode === ticket.bookingCode);
+  if (idx === -1) return [ticket, ...list].slice(0, 200);
+  return list.map((t, i) => (i === idx ? ticket : t));
 }
 
 export function loadLocalState(): PersistedBookingState {
@@ -192,18 +217,38 @@ export function saveLocalState(state: PersistedBookingState): void {
 export async function loadInitialBookingState(): Promise<PersistedBookingState> {
   const local = loadLocalState();
   try {
-    const res = await fetch('/api/state', { headers: { Accept: 'application/json' } });
-    if (!res.ok) return local;
-    const data = (await res.json()) as Partial<PersistedBookingState>;
-    // Server store is authoritative so cancellations/resets accurately unlock seats on reload
+    const [stateRes, walletRes] = await Promise.all([
+      fetch('/api/state', { headers: { Accept: 'application/json' } }),
+      fetch('/api/wallet', { headers: { Accept: 'application/json' } }).catch(() => null),
+    ]);
+    if (!stateRes.ok) return local;
+
+    // `/api/state` is strictly occupancy-only (zero guest PII or bookings dump)
+    const data = (await stateRes.json()) as Partial<PersistedBookingState>;
+    let walletBalance = local.walletBalance;
+    let walletTransactions = local.walletTransactions;
+    if (walletRes && walletRes.ok) {
+      const walletData = (await walletRes.json()) as {
+        walletBalance?: number;
+        walletTransactions?: WalletTransaction[];
+      };
+      if (typeof walletData.walletBalance === 'number') walletBalance = walletData.walletBalance;
+      if (Array.isArray(walletData.walletTransactions)) {
+        walletTransactions = walletData.walletTransactions;
+      }
+    }
+
     const next: PersistedBookingState = {
       bookedByShowtime: data.bookedByShowtime ?? {},
-      bookings: Array.isArray(data.bookings) ? data.bookings : [],
-      walletBalance: typeof data.walletBalance === 'number' ? data.walletBalance : 0,
-      walletTransactions: Array.isArray(data.walletTransactions) ? data.walletTransactions : [],
+      heldByShowtime: data.heldByShowtime ?? {},
+      bookings: local.bookings,
+      walletBalance,
+      walletTransactions,
       customMovies: Array.isArray(data.customMovies) ? data.customMovies : [],
       reviewsByMovie: data.reviewsByMovie ?? {},
       watchlistMovieIds: Array.isArray(data.watchlistMovieIds) ? data.watchlistMovieIds : [],
+      dbDriver: data.dbDriver,
+      holdDurationSeconds: data.holdDurationSeconds,
       paymentProvider: data.paymentProvider,
       paymentMode: data.paymentMode,
       paymentProviderLabel: data.paymentProviderLabel,
@@ -249,9 +294,7 @@ export async function syncUserBookingsFromCloud(
   return nextState;
 }
 
-export async function refreshShowtimeFromCloud(
-  showtimeKey: string,
-): Promise<string[]> {
+export async function refreshShowtimeFromCloud(showtimeKey: string): Promise<string[]> {
   try {
     return await fetchCloudShowtimeBookedSeats(showtimeKey);
   } catch {
@@ -296,7 +339,8 @@ export async function acquireSeatHold(params: {
       holdId: params.holdId || `local_${Date.now()}`,
       showtimeKey,
       seatIds: params.seatIds,
-      expiresAt: Date.now() + 10 * 60 * 1000,
+      expiresAt: Date.now() + SOFT_HOLD_DURATION_MS,
+      durationSeconds: Math.round(SOFT_HOLD_DURATION_MS / 1000),
     };
   }
 }
@@ -327,11 +371,16 @@ export async function preparePaymentOrder(
     cloudExtra = [];
   }
 
+  const idempotencyKey = input.idempotencyKey || generateIdempotencyKey('ord');
   const orderRes = await fetch('/api/payments/create-order', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey,
+    },
     body: JSON.stringify({
       ...input,
+      idempotencyKey,
       cloudBookedSeatIds: cloudExtra,
     }),
   });
@@ -363,6 +412,7 @@ export async function verifyAndCommitPayment(params: {
   cloudExtra: string[];
   firebaseUser: User | null;
   currentCustomMovies?: MovieOption[];
+  idempotencyKey?: string;
 }): Promise<{
   ticket: ConfirmedTicket;
   bookedByShowtime: Record<string, string[]>;
@@ -370,10 +420,15 @@ export async function verifyAndCommitPayment(params: {
   walletBalance: number;
   walletTransactions: WalletTransaction[];
   storageMode: 'server-and-cloud' | 'server';
+  idempotentReplay?: boolean;
 }> {
+  const idempotencyKey = params.idempotencyKey || `verify:${params.order.orderId}`;
   const verifyRes = await fetch('/api/payments/verify', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': idempotencyKey,
+    },
     body: JSON.stringify({
       orderId: params.order.orderId,
       orderToken: params.order.orderToken,
@@ -403,22 +458,21 @@ export async function verifyAndCommitPayment(params: {
   const verified = (await verifyRes.json()) as {
     ticket: ConfirmedTicket;
     bookedByShowtime: Record<string, string[]>;
-    bookings: ConfirmedTicket[];
     walletBalance: number;
     walletTransactions: WalletTransaction[];
+    idempotentReplay?: boolean;
   };
 
   let serverTicket = verified.ticket;
-  let serverBookings = verified.bookings;
+  const local = loadLocalState();
+  let updatedBookings = upsertTicketList(local.bookings, serverTicket);
   let storageMode: 'server-and-cloud' | 'server' = 'server';
 
-  if (params.firebaseUser && params.firebaseUser.emailVerified && serverTicket) {
+  if (params.firebaseUser && params.firebaseUser.emailVerified && serverTicket && !verified.idempotentReplay) {
     try {
       await syncBookingToFirestore(serverTicket, params.firebaseUser);
       serverTicket = { ...serverTicket, syncedToCloud: true };
-      serverBookings = serverBookings.map((b) =>
-        b.bookingCode === serverTicket.bookingCode ? serverTicket : b,
-      );
+      updatedBookings = upsertTicketList(updatedBookings, serverTicket);
       storageMode = 'server-and-cloud';
     } catch (err) {
       if (err instanceof CloudSeatConflictError) {
@@ -427,22 +481,23 @@ export async function verifyAndCommitPayment(params: {
     }
   }
 
-  const localMovies = params.currentCustomMovies ?? loadLocalState().customMovies;
   saveLocalState({
+    ...local,
     bookedByShowtime: verified.bookedByShowtime,
-    bookings: serverBookings,
+    bookings: updatedBookings,
     walletBalance: verified.walletBalance,
     walletTransactions: verified.walletTransactions,
-    customMovies: localMovies,
+    customMovies: params.currentCustomMovies ?? local.customMovies,
   });
 
   return {
     ticket: serverTicket,
     bookedByShowtime: verified.bookedByShowtime,
-    bookings: serverBookings,
+    bookings: updatedBookings,
     walletBalance: verified.walletBalance,
     walletTransactions: verified.walletTransactions,
     storageMode,
+    idempotentReplay: verified.idempotentReplay,
   };
 }
 
@@ -475,7 +530,6 @@ export async function cancelBookingAndRefund(params: {
     ticket: ConfirmedTicket;
     refund: RefundBreakdown;
     bookedByShowtime: Record<string, string[]>;
-    bookings: ConfirmedTicket[];
     walletBalance: number;
     walletTransactions: WalletTransaction[];
   };
@@ -484,14 +538,17 @@ export async function cancelBookingAndRefund(params: {
     await syncCancellationToFirestore(data.ticket, params.firebaseUser);
   }
 
+  const local = loadLocalState();
+  const updatedBookings = upsertTicketList(local.bookings, data.ticket);
   saveLocalState({
+    ...local,
     bookedByShowtime: data.bookedByShowtime,
-    bookings: data.bookings,
+    bookings: updatedBookings,
     walletBalance: data.walletBalance,
     walletTransactions: data.walletTransactions,
-    customMovies: params.currentCustomMovies ?? loadLocalState().customMovies,
+    customMovies: params.currentCustomMovies ?? local.customMovies,
   });
-  return data;
+  return { ...data, bookings: updatedBookings };
 }
 
 export async function manageTicketTransfer(params: {
@@ -517,11 +574,11 @@ export async function manageTicketTransfer(params: {
   const data = (await res.json()) as {
     ticket: ConfirmedTicket;
     transferCode: string | null;
-    bookings: ConfirmedTicket[];
   };
   const local = loadLocalState();
-  saveLocalState({ ...local, bookings: data.bookings });
-  return data;
+  const updatedBookings = upsertTicketList(local.bookings, data.ticket);
+  saveLocalState({ ...local, bookings: updatedBookings });
+  return { ...data, bookings: updatedBookings };
 }
 
 export async function claimTicketTransfer(params: {
@@ -540,13 +597,11 @@ export async function claimTicketTransfer(params: {
     const err = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(err.error || 'Unable to claim transfer code.');
   }
-  const data = (await res.json()) as {
-    ticket: ConfirmedTicket;
-    bookings: ConfirmedTicket[];
-  };
+  const data = (await res.json()) as { ticket: ConfirmedTicket };
   const local = loadLocalState();
-  saveLocalState({ ...local, bookings: data.bookings });
-  return data;
+  const updatedBookings = upsertTicketList(local.bookings, data.ticket);
+  saveLocalState({ ...local, bookings: updatedBookings });
+  return { ...data, bookings: updatedBookings };
 }
 
 export async function scanTicketAtGate(bookingCode: string): Promise<
@@ -557,9 +612,12 @@ export async function scanTicketAtGate(bookingCode: string): Promise<
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ bookingCode }),
   });
-  const data = (await res.json()) as GateScanResult & { bookings?: ConfirmedTicket[] };
+  const data = (await res.json()) as GateScanResult;
   const local = loadLocalState();
-  const nextBookings = Array.isArray(data.bookings) ? data.bookings : local.bookings;
+  const nextBookings =
+    data.status !== 'NOT_FOUND' && data.ticket
+      ? upsertTicketList(local.bookings, data.ticket)
+      : local.bookings;
   saveLocalState({ ...local, bookings: nextBookings });
   return { ...data, bookings: nextBookings };
 }
@@ -654,19 +712,25 @@ export async function toggleMovieWatchlist(movieId: string): Promise<{
 }
 
 export async function resetDemoSeatsPersistence(
-  confirmReset: string = 'RESET',
+  confirmReset: string,
+  adminToken: string,
 ): Promise<PersistedBookingState> {
+  const trimmedToken = adminToken.trim();
   const res = await fetch('/api/demo/reset', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(trimmedToken ? { Authorization: `Bearer ${trimmedToken}` } : {}),
+    },
     body: JSON.stringify({ confirmReset }),
   });
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error || 'Admin confirmation required to reset demo seats.');
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || 'Admin reset denied.');
   }
-  const emptyState: PersistedBookingState = {
+  const empty: PersistedBookingState = {
     bookedByShowtime: {},
+    heldByShowtime: {},
     bookings: [],
     walletBalance: 0,
     walletTransactions: [],
@@ -674,6 +738,6 @@ export async function resetDemoSeatsPersistence(
     reviewsByMovie: {},
     watchlistMovieIds: [],
   };
-  saveLocalState(emptyState);
-  return emptyState;
+  saveLocalState(empty);
+  return empty;
 }
