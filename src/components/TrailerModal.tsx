@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clapperboard,
   Clock,
+  ExternalLink,
   Film,
   Globe,
   Loader2,
@@ -23,6 +24,7 @@ interface TrailerModalProps {
   isWatchlisted: boolean;
   bookings: ConfirmedTicket[];
   onClose: () => void;
+  onWatchTrailerIn3D: (movieId: string) => void;
   onSelectAndBook: (movieId: string) => void;
   onToggleWatchlist: (movieId: string) => void;
   onSubmitReview: (params: {
@@ -40,6 +42,7 @@ export function TrailerModal({
   isWatchlisted,
   bookings,
   onClose,
+  onWatchTrailerIn3D,
   onSelectAndBook,
   onToggleWatchlist,
   onSubmitReview,
@@ -358,13 +361,28 @@ export function TrailerModal({
             <span>{isWatchlisted ? 'Saved to Watchlist' : 'Watchlist / Remind Me'}</span>
           </button>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {movie.trailer?.watchUrl && (
+              <a
+                href={movie.trailer.watchUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#121929] px-3 py-2 text-xs font-semibold text-rose-200 hover:border-rose-400/50 hover:bg-rose-500/15"
+              >
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>YouTube</span>
+              </a>
+            )}
             <button
               type="button"
-              onClick={onClose}
-              className="rounded-lg border border-white/15 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
+              onClick={() => {
+                onWatchTrailerIn3D(movie.id);
+                onClose();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/50 bg-rose-500/20 px-3.5 py-2 text-xs font-semibold text-rose-100 transition-colors hover:bg-rose-500/35"
             >
-              Close
+              <Play className="h-3.5 w-3.5 fill-rose-300 text-rose-300" aria-hidden="true" />
+              <span>Watch on 3D Screen</span>
             </button>
             <button
               type="button"

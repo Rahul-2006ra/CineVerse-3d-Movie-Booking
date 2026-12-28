@@ -41,6 +41,7 @@ interface TimeSelectionViewProps {
   onSelectMovie: (movieId: string) => void;
   onSelectDate: (dateId: string) => void;
   onSelectShowtime: (showtime: ShowtimeOption) => void;
+  onWatchTrailerIn3D: (movie: MovieOption) => void;
   onOpenTrailer: (movie: MovieOption) => void;
   onToggleWatchlist: (movieId: string) => void;
   onContinueToSeats: () => void;
@@ -62,6 +63,7 @@ export function TimeSelectionView({
   onSelectMovie,
   onSelectDate,
   onSelectShowtime,
+  onWatchTrailerIn3D,
   onOpenTrailer,
   onToggleWatchlist,
   onContinueToSeats,
@@ -329,8 +331,8 @@ export function TimeSelectionView({
                         </div>
 
                         <p className="mt-1 text-xs text-slate-400">
-                          <span className="text-slate-200">{movie.origin}</span> · {movie.format} ·{' '}
-                          {movie.genre} · {movie.runtime} · {movie.languages.join(', ')}
+                          <span className="text-slate-200">{movie.origin}</span> · {movie.releaseDate} ·{' '}
+                          {movie.format} · {movie.genre} · {movie.runtime} · {movie.languages.join(', ')}
                         </p>
                         <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-300">
                           {movie.synopsis}
@@ -338,19 +340,40 @@ export function TimeSelectionView({
                         <div className="mt-2.5 flex flex-wrap items-center gap-2">
                           <button
                             type="button"
+                            data-testid={`watch-trailer-btn-${movie.id}`}
+                            onClick={() => onWatchTrailerIn3D(movie)}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-rose-400/50 bg-rose-500/20 px-3 py-1.5 text-[11px] font-semibold text-rose-100 transition-colors hover:bg-rose-500/35"
+                          >
+                            <PlayCircle className="h-3.5 w-3.5 text-rose-300" aria-hidden="true" />
+                            <span>Watch Trailer</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`book-tickets-btn-${movie.id}`}
+                            onClick={() => {
+                              onSelectMovie(movie.id);
+                              onContinueToSeats();
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-md bg-cyan-500 px-3 py-1.5 text-[11px] font-semibold text-slate-950 transition-colors hover:bg-cyan-400"
+                          >
+                            <span>Book Tickets</span>
+                            <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
                             data-testid={`trailer-btn-${movie.id}`}
                             onClick={() => onOpenTrailer(movie)}
-                            className="inline-flex items-center gap-1.5 rounded-md border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold text-cyan-200 transition-colors hover:border-cyan-400/45 hover:bg-cyan-500/15"
+                            className="inline-flex items-center gap-1.5 rounded-md border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition-colors hover:border-cyan-400/45 hover:bg-cyan-500/15"
                           >
-                            <PlayCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Trailer &amp; Reviews ({movie.trailerDuration})</span>
+                            <Star className="h-3 w-3 text-amber-300" aria-hidden="true" />
+                            <span>Details &amp; Reviews</span>
                           </button>
                           <button
                             type="button"
                             data-testid={`watchlist-btn-${movie.id}`}
                             aria-pressed={isSaved}
                             onClick={() => onToggleWatchlist(movie.id)}
-                            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
                               isSaved
                                 ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
                                 : 'border-white/12 bg-white/[0.03] text-slate-300 hover:border-amber-400/40 hover:text-amber-200'

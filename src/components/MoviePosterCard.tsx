@@ -82,149 +82,226 @@ function drawPortraitPoster(
     ctx.fillStyle = '#6ee7b7';
     ctx.fillRect(cx - 18, cy - 10, 11, 4);
     ctx.fillRect(cx + 7, cy - 10, 11, 4);
-  } else if (movie.posterCode === 'dune') {
-    const sun = ctx.createRadialGradient(cx, cy - 10, 8, cx, cy - 10, 120);
-    sun.addColorStop(0, 'rgba(251, 191, 36, 0.92)');
-    sun.addColorStop(0.45, 'rgba(234, 88, 12, 0.45)');
-    sun.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = sun;
+  } else if (movie.posterCode === 'avatar3') {
+    const aura = ctx.createRadialGradient(cx, cy - 8, 8, cx, cy - 8, 120);
+    aura.addColorStop(0, 'rgba(249, 115, 22, 0.92)');
+    aura.addColorStop(0.42, 'rgba(234, 88, 12, 0.42)');
+    aura.addColorStop(0.75, 'rgba(56, 189, 248, 0.28)');
+    aura.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = aura;
     ctx.fillRect(0, 0, w, h);
 
-    ctx.fillStyle = '#0d0704';
+    // Floating volcanic ember ring + bioluminescent Pandoran crest
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(cx, cy - 8, 44, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#fbbf24';
+    ctx.arc(cx, cy - 8, 52, 0.25, Math.PI - 0.25);
+    ctx.stroke();
+    ctx.strokeStyle = '#fb923c';
     ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 8, 42, Math.PI + 0.3, Math.PI * 2 - 0.3);
     ctx.stroke();
 
-    ctx.fillStyle = '#170a05';
+    // Stylized rising phoenix flame & volcanic peak
+    ctx.fillStyle = '#180804';
     ctx.beginPath();
-    ctx.moveTo(0, h * 0.68);
-    ctx.quadraticCurveTo(w * 0.35, h * 0.54, w * 0.65, h * 0.64);
-    ctx.quadraticCurveTo(w * 0.85, h * 0.7, w, h * 0.58);
+    ctx.moveTo(cx - 64, cy + 56);
+    ctx.lineTo(cx - 20, cy - 6);
+    ctx.lineTo(cx, cy - 42);
+    ctx.lineTo(cx + 22, cy - 2);
+    ctx.lineTo(cx + 64, cy + 56);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#f97316';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Floating glowing ash embers
+    for (let i = 0; i < 8; i++) {
+      const ex = cx - 44 + i * 12;
+      const ey = cy - 48 + (i % 3) * 18;
+      ctx.fillStyle = i % 2 === 0 ? '#fdba74' : '#7dd3fc';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (movie.posterCode === 'fantastic4') {
+    const aura = ctx.createRadialGradient(cx, cy, 8, cx, cy, 118);
+    aura.addColorStop(0, 'rgba(56, 189, 248, 0.85)');
+    aura.addColorStop(0.5, 'rgba(2, 132, 199, 0.36)');
+    aura.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, w, h);
+
+    // Retro-futuristic orbital rings
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.5)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 70, 24, -0.35, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Classic Fantastic Four circular emblem
+    ctx.fillStyle = '#07223b';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#e0f2fe';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = '900 50px "Outfit", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('4', cx - 1, cy + 3);
+    ctx.textBaseline = 'alphabetic';
+  } else if (movie.posterCode === 'thunderbolts') {
+    const aura = ctx.createRadialGradient(cx, cy, 6, cx, cy, 115);
+    aura.addColorStop(0, 'rgba(245, 158, 11, 0.72)');
+    aura.addColorStop(0.45, 'rgba(100, 116, 139, 0.36)');
+    aura.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, w, h);
+
+    // Tactical crosshair / asterisk emblem
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 4;
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 - Math.PI / 2;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * 14, cy + Math.sin(ang) * 14);
+      ctx.lineTo(cx + Math.cos(ang) * 52, cy + Math.sin(ang) * 52);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#0b1019';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 19, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  } else if (movie.posterCode === 'cap4') {
+    const aura = ctx.createRadialGradient(cx, cy, 8, cx, cy, 118);
+    aura.addColorStop(0, 'rgba(220, 38, 38, 0.78)');
+    aura.addColorStop(0.5, 'rgba(37, 99, 235, 0.36)');
+    aura.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, w, h);
+
+    // Iconic concentric shield motif
+    const rings: Array<[number, string]> = [
+      [48, '#dc2626'],
+      [38, '#e2e8f0'],
+      [28, '#dc2626'],
+      [19, '#1d4ed8'],
+    ];
+    for (const [r, color] of rings) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 5-point center star
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const ang = (i * Math.PI) / 5 - Math.PI / 2;
+      const rad = i % 2 === 0 ? 12 : 5;
+      const sx = cx + Math.cos(ang) * rad;
+      const sy = cy + Math.sin(ang) * rad;
+      if (i === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else if (movie.posterCode === 'deadpool3') {
+    const aura = ctx.createRadialGradient(cx, cy, 8, cx, cy, 118);
+    aura.addColorStop(0, 'rgba(225, 29, 72, 0.85)');
+    aura.addColorStop(0.48, 'rgba(250, 204, 21, 0.36)');
+    aura.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, w, h);
+
+    // Diagonal slash claws across split crimson/gold medallion
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 4;
+    for (let s = -1; s <= 1; s++) {
+      ctx.beginPath();
+      ctx.moveTo(cx - 56 + s * 14, cy + 44);
+      ctx.lineTo(cx + 34 + s * 14, cy - 48);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 42, Math.PI * 0.5, Math.PI * 1.5);
+    ctx.stroke();
+    ctx.strokeStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 42, -Math.PI * 0.5, Math.PI * 0.5);
+    ctx.stroke();
+  } else if (movie.posterCode === 'insideout2') {
+    const aura = ctx.createRadialGradient(cx, cy, 6, cx, cy, 118);
+    aura.addColorStop(0, 'rgba(249, 115, 22, 0.85)');
+    aura.addColorStop(0.45, 'rgba(56, 189, 248, 0.36)');
+    aura.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, w, h);
+
+    // Radiant cluster of colorful glowing memory orbs
+    const orbs: Array<[number, number, number, string]> = [
+      [cx - 28, cy - 18, 20, '#facc15'], // Joy
+      [cx + 26, cy - 22, 18, '#38bdf8'], // Sadness
+      [cx + 30, cy + 16, 16, '#ef4444'], // Anger
+      [cx - 32, cy + 18, 15, '#a855f7'], // Fear
+      [cx, cy + 26, 14, '#22c55e'],      // Disgust
+      [cx, cy - 4, 24, '#f97316'],       // Anxiety centerpiece
+    ];
+    for (const [ox, oy, r, col] of orbs) {
+      const og = ctx.createRadialGradient(ox - 5, oy - 5, 2, ox, oy, r);
+      og.addColorStop(0, '#ffffff');
+      og.addColorStop(0.45, col);
+      og.addColorStop(1, `${col}66`);
+      ctx.fillStyle = og;
+      ctx.beginPath();
+      ctx.arc(ox, oy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (movie.posterCode === 'moana2') {
+    const aura = ctx.createRadialGradient(cx, cy, 8, cx, cy, 120);
+    aura.addColorStop(0, 'rgba(45, 212, 191, 0.88)');
+    aura.addColorStop(0.5, 'rgba(14, 165, 233, 0.38)');
+    aura.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, w, h);
+
+    // Stylized Polynesian ocean spiral wave & golden sunrise
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.85)';
+    ctx.beginPath();
+    ctx.arc(cx, cy - 28, 18, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#5eead4';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(cx, cy + 4, 34, 0.35, Math.PI * 1.78);
+    ctx.stroke();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy + 4, 22, -0.4, Math.PI * 1.45);
+    ctx.stroke();
+
+    // Sweeping wayfinder wave crest
+    ctx.fillStyle = '#082f49';
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.64);
+    ctx.quadraticCurveTo(w * 0.35, h * 0.52, w * 0.72, h * 0.62);
+    ctx.quadraticCurveTo(w * 0.9, h * 0.66, w, h * 0.58);
     ctx.lineTo(w, h);
     ctx.lineTo(0, h);
     ctx.closePath();
     ctx.fill();
-  } else if (movie.posterCode === 'mysaa') {
-    const aura = ctx.createRadialGradient(cx, cy, 8, cx, cy, 115);
-    aura.addColorStop(0, 'rgba(244, 63, 94, 0.85)');
-    aura.addColorStop(0.55, 'rgba(190, 18, 60, 0.3)');
-    aura.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = aura;
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.strokeStyle = 'rgba(251, 113, 133, 0.85)';
-    ctx.lineWidth = 3.5;
-    for (let i = -2; i <= 2; i++) {
-      ctx.beginPath();
-      ctx.moveTo(cx - 72 + i * 16, cy + 56);
-      ctx.lineTo(cx + 56 + i * 16, cy - 60);
-      ctx.stroke();
-    }
-    ctx.fillStyle = '#16060b';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 32, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#fda4af';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-  } else if (movie.posterCode === 'golmaal') {
-    const pop = ctx.createRadialGradient(cx, cy, 8, cx, cy, 115);
-    pop.addColorStop(0, 'rgba(250, 204, 21, 0.82)');
-    pop.addColorStop(0.5, 'rgba(56, 189, 248, 0.35)');
-    pop.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = pop;
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.strokeStyle = 'rgba(250, 204, 21, 0.52)';
-    ctx.lineWidth = 2.5;
-    for (let a = 0; a < 10; a++) {
-      const ang = (a / 10) * Math.PI * 2;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * 38, cy + Math.sin(ang) * 38);
-      ctx.lineTo(cx + Math.cos(ang) * 76, cy + Math.sin(ang) * 76);
-      ctx.stroke();
-    }
-    ctx.fillStyle = '#0c182c';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 38, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#facc15';
-    ctx.lineWidth = 3.5;
-    ctx.stroke();
-    ctx.fillStyle = '#facc15';
-    ctx.font = '800 42px "Outfit", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('5', cx, cy + 2);
-    ctx.textBaseline = 'alphabetic';
-  } else if (movie.posterCode === 'mahakali') {
-    const aura = ctx.createRadialGradient(cx, cy, 8, cx, cy, 115);
-    aura.addColorStop(0, 'rgba(217, 70, 239, 0.85)');
-    aura.addColorStop(0.45, 'rgba(245, 158, 11, 0.35)');
-    aura.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = aura;
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 50, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx, cy, 39, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#f0abfc';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 52);
-    ctx.lineTo(cx, cy + 50);
-    ctx.moveTo(cx - 22, cy - 34);
-    ctx.quadraticCurveTo(cx - 22, cy - 6, cx, cy - 6);
-    ctx.quadraticCurveTo(cx + 22, cy - 6, cx + 22, cy - 34);
-    ctx.stroke();
-  } else if (movie.posterCode === 'lovewar') {
-    const glow = ctx.createRadialGradient(cx, cy, 8, cx, cy, 115);
-    glow.addColorStop(0, 'rgba(251, 113, 133, 0.82)');
-    glow.addColorStop(0.5, 'rgba(245, 158, 11, 0.32)');
-    glow.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.strokeStyle = 'rgba(251, 191, 36, 0.88)';
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.arc(cx - 22, cy, 34, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(251, 113, 133, 0.92)';
-    ctx.beginPath();
-    ctx.arc(cx + 22, cy, 34, 0, Math.PI * 2);
-    ctx.stroke();
-  } else if (movie.posterCode === 'ramjanmabhoomi') {
-    const sun = ctx.createRadialGradient(cx, cy - 8, 8, cx, cy - 8, 120);
-    sun.addColorStop(0, 'rgba(251, 191, 36, 0.92)');
-    sun.addColorStop(0.45, 'rgba(249, 115, 22, 0.45)');
-    sun.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = sun;
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.fillStyle = '#1b0b04';
-    ctx.strokeStyle = '#fbbf24';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(cx - 64, cy + 44);
-    ctx.lineTo(cx - 46, cy + 12);
-    ctx.lineTo(cx - 20, cy + 12);
-    ctx.lineTo(cx, cy - 52);
-    ctx.lineTo(cx + 20, cy + 12);
-    ctx.lineTo(cx + 46, cy + 12);
-    ctx.lineTo(cx + 64, cy + 44);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
   } else {
     const glow = ctx.createRadialGradient(cx, cy, 8, cx, cy, 115);
     glow.addColorStop(0, `${movie.accentHex}cc`);
@@ -233,22 +310,10 @@ function drawPortraitPoster(
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, w, h);
 
-    ctx.strokeStyle = '#e0e7ff';
+    ctx.strokeStyle = movie.secondaryHex;
     ctx.lineWidth = 3.5;
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 46);
-    ctx.lineTo(cx, cy + 42);
-    ctx.moveTo(cx - 48, cy - 28);
-    ctx.lineTo(cx + 48, cy - 18);
-    ctx.stroke();
-
-    ctx.strokeStyle = movie.secondaryHex;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(cx - 48, cy + 2, 18, 0, Math.PI);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx + 48, cy + 12, 18, 0, Math.PI);
+    ctx.arc(cx, cy, 38, 0, Math.PI * 2);
     ctx.stroke();
   }
 

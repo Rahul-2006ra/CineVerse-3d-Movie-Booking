@@ -392,6 +392,7 @@ export function buildProgrammedMovieOption(
       input.venueTier && input.venueTier !== 'All Tiers'
         ? `Partner Screening · ${input.venueTier}`
         : 'Partner Special Screening',
+    releaseDate: 'Special Screening',
     releaseYear: new Date().getFullYear(),
     cast: ['Special Event Cast'],
     trailerDuration: '1:45',

@@ -16,9 +16,15 @@ import {
   type GuestDetails,
 } from '../utils/seating';
 import {
+  resolveVerificationFailure,
+  type VerificationErrorKind,
+} from '../utils/verification';
+import {
   CloudSeatConflictError,
   fetchCloudBookingsForUser,
   fetchCloudShowtimeBookedSeats,
+  fetchTicketPassFromFirestore,
+  saveTicketPassToFirestore,
   syncBookingToFirestore,
   syncCancellationToFirestore,
 } from './firebase';
@@ -260,6 +266,75 @@ export async function loadInitialBookingState(): Promise<PersistedBookingState> 
   }
 }
 
+export type FetchBookingResult =
+  | { ok: true; ticket: ConfirmedTicket }
+  | { ok: false; status: number; kind: VerificationErrorKind; error: string };
+
+export async function fetchBookingByCode(bookingCode: string): Promise<FetchBookingResult> {
+  const normalized = bookingCode.trim().toUpperCase();
+  if (!normalized || !/^[A-Z0-9-]{4,32}$/.test(normalized)) {
+    return {
+      ok: false,
+      status: 400,
+      kind: 'invalid',
+      error: 'Invalid booking reference format. Expected a code like CV3D-XXXXXX.',
+    };
+  }
+
+  // Query persistent cross-device Cloud Firestore AND live server DB in parallel
+  // (never relies exclusively on localStorage/sessionStorage).
+  const [serverOutcome, cloudOutcome] = await Promise.allSettled([
+    fetch(`/api/bookings/${encodeURIComponent(normalized)}`, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    }).then(async (res) => {
+      const body = (await res.json().catch(() => ({}))) as {
+        ticket?: ConfirmedTicket;
+        error?: string;
+      };
+      return { ok: res.ok && Boolean(body.ticket), status: res.status, body };
+    }),
+    fetchTicketPassFromFirestore(normalized),
+  ]);
+
+  const serverTicket =
+    serverOutcome.status === 'fulfilled' && serverOutcome.value.ok
+      ? (serverOutcome.value.body.ticket ?? null)
+      : null;
+  const cloudTicket = cloudOutcome.status === 'fulfilled' ? cloudOutcome.value : null;
+
+  if (serverTicket) {
+    // Prefer real-time server record (contains live gate check-in / cancellation state),
+    // and respect cancellation recorded in cloud if server wasn't synced.
+    const merged: ConfirmedTicket =
+      cloudTicket && cloudTicket.status === 'cancelled' && serverTicket.status !== 'cancelled'
+        ? { ...serverTicket, status: 'cancelled', syncedToCloud: true }
+        : { ...serverTicket, syncedToCloud: Boolean(serverTicket.syncedToCloud || cloudTicket) };
+    return { ok: true, ticket: merged };
+  }
+
+  if (cloudTicket) {
+    return { ok: true, ticket: cloudTicket };
+  }
+
+  const resolved = resolveVerificationFailure({
+    bookingCode: normalized,
+    serverStatus: serverOutcome.status === 'fulfilled' ? serverOutcome.value.status : 0,
+    serverError:
+      serverOutcome.status === 'fulfilled' ? serverOutcome.value.body.error : undefined,
+    serverRejected: serverOutcome.status === 'rejected',
+    cloudRejected: cloudOutcome.status === 'rejected',
+    cloudReason: cloudOutcome.status === 'rejected' ? cloudOutcome.reason : undefined,
+  });
+
+  return {
+    ok: false,
+    status: resolved.status,
+    kind: resolved.kind,
+    error: resolved.error,
+  };
+}
+
 export async function syncUserBookingsFromCloud(
   uid: string,
   currentState: PersistedBookingState,
@@ -468,16 +543,51 @@ export async function verifyAndCommitPayment(params: {
   let updatedBookings = upsertTicketList(local.bookings, serverTicket);
   let storageMode: 'server-and-cloud' | 'server' = 'server';
 
-  if (params.firebaseUser && params.firebaseUser.emailVerified && serverTicket && !verified.idempotentReplay) {
-    try {
-      await syncBookingToFirestore(serverTicket, params.firebaseUser);
+  // Persist EVERY confirmed booking (signed-in AND guest) to cross-device Cloud Firestore
+  // BEFORE returning the ticket & generating its scannable QR code.
+  if (serverTicket) {
+    if (params.firebaseUser && params.firebaseUser.emailVerified && !verified.idempotentReplay) {
+      try {
+        await syncBookingToFirestore(serverTicket, params.firebaseUser);
+        serverTicket = { ...serverTicket, syncedToCloud: true };
+        updatedBookings = upsertTicketList(updatedBookings, serverTicket);
+        storageMode = 'server-and-cloud';
+      } catch (err) {
+        if (err instanceof CloudSeatConflictError) {
+          throw new SeatConflictError(err.message, err.conflictedSeats);
+        }
+        // Fallback: ensure non-PII ticket_pass still persists for QR verification
+        await saveTicketPassToFirestore(serverTicket, params.firebaseUser.uid);
+        serverTicket = { ...serverTicket, syncedToCloud: true };
+        updatedBookings = upsertTicketList(updatedBookings, serverTicket);
+        storageMode = 'server-and-cloud';
+      }
+    } else {
+      const ownerUid =
+        params.firebaseUser && params.firebaseUser.emailVerified ? params.firebaseUser.uid : '';
+      let saved = false;
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          await saveTicketPassToFirestore(serverTicket, ownerUid);
+          saved = true;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (attempt === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 300));
+          }
+        }
+      }
+      if (!saved) {
+        console.error('Failed to persist ticket pass to Firestore:', lastErr);
+        throw new Error(
+          `Your booking ${serverTicket.bookingCode} could not be synced to the cloud verification database. Please check your connection and try again.`,
+        );
+      }
       serverTicket = { ...serverTicket, syncedToCloud: true };
       updatedBookings = upsertTicketList(updatedBookings, serverTicket);
       storageMode = 'server-and-cloud';
-    } catch (err) {
-      if (err instanceof CloudSeatConflictError) {
-        throw new SeatConflictError(err.message, err.conflictedSeats);
-      }
     }
   }
 

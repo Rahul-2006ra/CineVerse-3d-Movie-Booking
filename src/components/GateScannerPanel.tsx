@@ -54,7 +54,7 @@ export function GateScannerPanel({ bookings, onScanTicket }: GateScannerPanelPro
                 Cinema Gate QR Scanner (Staff Mode)
               </h2>
               <p className="text-xs text-slate-400">
-                Paste Booking ID (CV3D-...) or select a pass below to validate entry
+                Paste Booking ID (CV3D-...) or scanned verification URL to validate entry
               </p>
             </div>
           </div>
@@ -65,7 +65,7 @@ export function GateScannerPanel({ bookings, onScanTicket }: GateScannerPanelPro
                 htmlFor="gate-scan-input"
                 className="mb-1.5 block text-xs font-medium text-slate-300"
               >
-                Booking ID or QR Payload
+                Booking ID or QR Verification URL
               </label>
               <input
                 id="gate-scan-input"
@@ -73,8 +73,8 @@ export function GateScannerPanel({ bookings, onScanTicket }: GateScannerPanelPro
                 type="text"
                 value={codeInput}
                 onChange={(e) => setCodeInput(e.target.value)}
-                placeholder="CV3D-XXXXXX"
-                className="w-full rounded-lg border border-white/15 bg-[#090d16] px-3.5 py-2.5 font-mono text-sm uppercase text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                placeholder="CV3D-XXXXXX or https://.../bookings/CV3D-XXXXXX"
+                className="w-full rounded-lg border border-white/15 bg-[#090d16] px-3.5 py-2.5 font-mono text-sm text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
               />
             </div>
             <button

@@ -214,7 +214,10 @@ export function AuditoriumEnvironment({
   useEffect(() => {
     animTimeRef.current = 1.6;
     frameAccumRef.current = 0;
-    if (screenMode === 'poster') {
+    if (screenMode === 'trailer') {
+      screenCtx.fillStyle = '#04060b';
+      screenCtx.fillRect(0, 0, screenCanvas.width, screenCanvas.height);
+    } else if (screenMode === 'poster') {
       drawScreenPosterFrame(screenCtx, screenCanvas.width, screenCanvas.height, movie);
     } else {
       drawScreenMotionFrame(

@@ -3,7 +3,9 @@ import {
   Check,
   CheckCircle2,
   Compass,
+  Copy,
   Download,
+  ExternalLink,
   Printer,
   RotateCcw,
   Send,
@@ -14,6 +16,7 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
+import { buildBookingVerificationUrl } from '../config/appConfig';
 import type { MovieOption } from '../data/movies';
 import { RECLINE_CONFIGS } from '../utils/cameraPresets';
 import {
@@ -22,8 +25,9 @@ import {
   checkCancellationEligibility,
   formatScanTime,
 } from '../utils/operations';
-import { buildQrMatrix } from '../utils/qrMatrix';
+import { QR_QUIET_ZONE_MODULES, buildQrMatrix } from '../utils/qrMatrix';
 import { formatCurrency, type ConfirmedTicket } from '../utils/seating';
+import { BookingQrCode } from './BookingQrCode';
 
 interface TicketPassViewProps {
   ticket: ConfirmedTicket | null;
@@ -33,6 +37,7 @@ interface TicketPassViewProps {
   onBookAnother: () => void;
   onOpenCancelModal: (ticket: ConfirmedTicket) => void;
   onOpenTransferModal: (ticket: ConfirmedTicket) => void;
+  onOpenVerificationPage?: (bookingCode: string) => void;
 }
 
 function formatMovieMeta(movie?: MovieOption): string {
@@ -172,25 +177,33 @@ function downloadTicketPng(
     504,
   );
 
-  // QR Box on right
-  const qrSize = 180;
-  const qrX = width - qrSize - 56;
+  // QR Box on right with mandatory 4-module white quiet zone and integer module pixels
+  const moduleCount = qrGrid.length;
+  const totalModules = moduleCount + QR_QUIET_ZONE_MODULES * 2;
+  const boxSize = 204;
+  const modulePx = Math.max(2, Math.floor(boxSize / totalModules));
+  const drawnSize = totalModules * modulePx;
+  const qrX = width - drawnSize - 48;
   const qrY = 206;
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(qrX - 12, qrY - 12, qrSize + 24, qrSize + 44);
-  const cell = qrSize / qrGrid.length;
+  ctx.fillRect(qrX, qrY, drawnSize, drawnSize + 30);
   ctx.fillStyle = '#090d16';
-  for (let r = 0; r < qrGrid.length; r++) {
-    for (let c = 0; c < qrGrid[r].length; c++) {
+  for (let r = 0; r < moduleCount; r += 1) {
+    for (let c = 0; c < qrGrid[r].length; c += 1) {
       if (qrGrid[r][c]) {
-        ctx.fillRect(qrX + c * cell, qrY + r * cell, Math.ceil(cell), Math.ceil(cell));
+        ctx.fillRect(
+          qrX + (c + QR_QUIET_ZONE_MODULES) * modulePx,
+          qrY + (r + QR_QUIET_ZONE_MODULES) * modulePx,
+          modulePx,
+          modulePx,
+        );
       }
     }
   }
   ctx.fillStyle = '#0f172a';
   ctx.font = 'bold 12px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText('SCAN AT GATE', qrX + qrSize / 2, qrY + qrSize + 18);
+  ctx.fillText('SCAN TO VERIFY', qrX + drawnSize / 2, qrY + drawnSize + 18);
   ctx.textAlign = 'left';
 
   const link = document.createElement('a');
@@ -207,28 +220,24 @@ export function TicketPassView({
   onBookAnother,
   onOpenCancelModal,
   onOpenTransferModal,
+  onOpenVerificationPage,
 }: TicketPassViewProps) {
   const [copiedShare, setCopiedShare] = useState(false);
   const [copiedSplit, setCopiedSplit] = useState(false);
+  const [copiedVerifyUrl, setCopiedVerifyUrl] = useState(false);
   const [splitPeople, setSplitPeople] = useState<number>(() =>
     Math.max(2, Math.min(8, ticket?.seats.length ?? 2)),
   );
 
-  const qrPayload = useMemo(() => {
-    if (!ticket) return '';
-    return [
-      'CV3D',
-      ticket.bookingCode,
-      ticket.venueId,
-      ticket.movieId,
-      ticket.dateId,
-      ticket.showtime,
-      ticket.seats.map((s) => s.id).join(','),
-      ticket.pickupCode ?? 'NO-FB',
-    ].join('|');
-  }, [ticket]);
+  const verificationUrl = useMemo(
+    () => (ticket ? buildBookingVerificationUrl(ticket.bookingCode) : ''),
+    [ticket],
+  );
 
-  const qrGrid = useMemo(() => (qrPayload ? buildQrMatrix(qrPayload, 17) : []), [qrPayload]);
+  const qrGrid = useMemo(
+    () => (verificationUrl ? buildQrMatrix(verificationUrl, 'M') : []),
+    [verificationUrl],
+  );
 
   if (!ticket) {
     return (
@@ -265,6 +274,7 @@ export function TicketPassView({
     `Seats: ${ticket.seats.map((s) => s.id).join(', ')}`,
     ticket.pickupCode ? `F&B Pickup: ${ticket.pickupCode}` : null,
     `Ref: ${ticket.bookingCode} · Paid ${formatCurrency(ticket.summary.total)}`,
+    `Verify: ${verificationUrl}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -278,6 +288,16 @@ export function TicketPassView({
     } catch {
       // Clipboard API may be blocked in restricted contexts; link still opens WhatsApp
     }
+  };
+
+  const handleCopyVerifyUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(verificationUrl);
+    } catch {
+      // Clipboard API may be blocked in restricted contexts
+    }
+    setCopiedVerifyUrl(true);
+    window.setTimeout(() => setCopiedVerifyUrl(false), 2500);
   };
 
   const isCancelled = ticket.status === 'cancelled';
@@ -549,33 +569,44 @@ export function TicketPassView({
               </div>
             </div>
 
-            {/* Scannable High-Contrast QR Matrix */}
-            <div className="flex flex-col items-center justify-center rounded-xl border border-white/10 bg-white p-3.5 sm:col-span-4 print:border-slate-300">
-              <svg
-                viewBox="0 0 17 17"
-                className="h-36 w-36"
-                role="img"
-                aria-label={`Scannable QR code for booking ${ticket.bookingCode}`}
-              >
-                {qrGrid.map((row, rIdx) =>
-                  row.map((filled, cIdx) =>
-                    filled ? (
-                      <rect
-                        key={`${rIdx}-${cIdx}`}
-                        x={cIdx}
-                        y={rIdx}
-                        width={1}
-                        height={1}
-                        fill="#090d16"
-                      />
-                    ) : null,
-                  ),
-                )}
-              </svg>
-              <span className="mt-2 font-mono text-[11px] font-bold tracking-wider text-slate-900">
+            {/* Scannable High-Contrast ISO/IEC 18004 QR Code */}
+            <div className="flex flex-col items-center justify-center rounded-xl border border-white/10 bg-white p-3 sm:col-span-4 print:border-slate-300">
+              <BookingQrCode
+                value={verificationUrl}
+                label={`Scannable QR code verifying booking ${ticket.bookingCode}`}
+                sizeClassName="h-40 w-40"
+                testId="ticket-qr-svg"
+              />
+              <span className="mt-1 font-mono text-[11px] font-bold tracking-wider text-slate-900">
                 {ticket.bookingCode}
               </span>
-              <span className="text-[10px] text-slate-600">Scan at Multiplex Gate</span>
+              <span className="text-[10px] text-slate-600">Scan to Verify Booking</span>
+              <div className="mt-2 flex items-center gap-1.5 print:hidden">
+                <button
+                  type="button"
+                  data-testid="copy-verify-url-btn"
+                  onClick={() => void handleCopyVerifyUrl()}
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-800 transition-colors hover:bg-slate-200"
+                >
+                  {copiedVerifyUrl ? (
+                    <Check className="h-3 w-3 text-emerald-700" aria-hidden="true" />
+                  ) : (
+                    <Copy className="h-3 w-3" aria-hidden="true" />
+                  )}
+                  <span>{copiedVerifyUrl ? 'Copied' : 'Copy Link'}</span>
+                </button>
+                {onOpenVerificationPage && (
+                  <button
+                    type="button"
+                    data-testid="open-verify-page-btn"
+                    onClick={() => onOpenVerificationPage(ticket.bookingCode)}
+                    className="inline-flex items-center gap-1 rounded border border-cyan-600/30 bg-cyan-50 px-2 py-0.5 text-[10px] font-semibold text-cyan-900 transition-colors hover:bg-cyan-100"
+                  >
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    <span>Verify Page</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </article>

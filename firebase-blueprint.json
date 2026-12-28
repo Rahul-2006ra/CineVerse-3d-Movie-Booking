@@ -220,6 +220,167 @@
         }
       },
       "required": ["email"]
+    },
+    "TicketPass": {
+      "title": "TicketPass",
+      "description": "Cross-device non-PII digital ticket verification record keyed by bookingCode so scanned QR codes verify across browsers, devices, and server restarts without exposing guest email or phone.",
+      "type": "object",
+      "properties": {
+        "bookingCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "showtimeKey": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "venueId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "venueName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "audiNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "hallName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "movieId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "movieTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "dateId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 20,
+          "pattern": "^[0-9\\-]+$"
+        },
+        "dateLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "showtime": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "seatIds": {
+          "type": "array",
+          "description": "1 to 8 confirmed seat IDs"
+        },
+        "seatSummary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 400
+        },
+        "ticketCategory": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "reclineMode": {
+          "type": "string",
+          "enum": ["upright", "lounge", "full"]
+        },
+        "addonsSummary": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "pickupCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "ticketSubtotal": {
+          "type": "number"
+        },
+        "addonsSubtotal": {
+          "type": "number"
+        },
+        "promoDiscount": {
+          "type": "number"
+        },
+        "convenienceFee": {
+          "type": "number"
+        },
+        "gstAmount": {
+          "type": "number"
+        },
+        "refundShieldFee": {
+          "type": "number"
+        },
+        "grandTotal": {
+          "type": "number"
+        },
+        "paymentStatus": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "status": {
+          "type": "string",
+          "enum": ["confirmed", "cancelled", "checked_in"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "bookingCode",
+        "ownerUid",
+        "showtimeKey",
+        "venueId",
+        "venueName",
+        "audiNumber",
+        "hallName",
+        "movieId",
+        "movieTitle",
+        "dateId",
+        "dateLabel",
+        "showtime",
+        "seatIds",
+        "seatSummary",
+        "ticketCategory",
+        "reclineMode",
+        "addonsSummary",
+        "pickupCode",
+        "ticketSubtotal",
+        "addonsSubtotal",
+        "promoDiscount",
+        "convenienceFee",
+        "gstAmount",
+        "refundShieldFee",
+        "grandTotal",
+        "paymentStatus",
+        "status",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -229,7 +390,11 @@
     },
     "/bookings/{bookingId}": {
       "schema": { "$ref": "#/entities/BookingRecord" },
-      "description": "Confirmed user ticket passes and itemized billing records"
+      "description": "Confirmed user ticket passes and itemized billing records (private PII)"
+    },
+    "/ticket_passes/{bookingId}": {
+      "schema": { "$ref": "#/entities/TicketPass" },
+      "description": "Non-PII booking verification records retrieved by QR code across devices"
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRole" },

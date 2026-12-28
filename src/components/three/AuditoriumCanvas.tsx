@@ -19,9 +19,12 @@ import { IS_SOFTWARE_GL } from '../../utils/webgl';
 import { AuditoriumEnvironment } from './AuditoriumEnvironment';
 import { CameraRig, type CameraPresetId } from './CameraRig';
 import { InstancedSeats, type HoveredSeatInfo } from './InstancedSeats';
+import { ScreenProjectionBridge } from './ScreenProjectionBridge';
+import { TrailerScreenOverlay } from './TrailerScreenOverlay';
 
 interface AuditoriumCanvasProps {
   movie: MovieOption;
+  allMovies: MovieOption[];
   seats: SeatData[];
   selectedIds: string[];
   focusedSeatId: string | null;
@@ -29,12 +32,15 @@ interface AuditoriumCanvasProps {
   onToggleSeat: (seat: SeatData) => void;
   onHoverSeatIdChange: (seatId: string | null) => void;
   onOpenSeatPov: (seat: SeatData) => void;
+  onSelectMovie: (movieId: string) => void;
   isSeatViewStep: boolean;
   povSeat: SeatData | null;
   reclineMode: ReclineMode;
   screenMode: ScreenDisplayMode;
   povVersion: number;
+  trailerFocusVersion?: number;
   onSelectScreenMode?: (mode: ScreenDisplayMode) => void;
+  onExitTrailer?: () => void;
   onRecenterSeatView?: () => void;
 }
 
@@ -79,6 +85,7 @@ class WebGLErrorBoundary extends Component<WebGLErrorBoundaryProps, WebGLErrorBo
 
 export function AuditoriumCanvas({
   movie,
+  allMovies,
   seats,
   selectedIds,
   focusedSeatId,
@@ -86,20 +93,26 @@ export function AuditoriumCanvas({
   onToggleSeat,
   onHoverSeatIdChange,
   onOpenSeatPov,
+  onSelectMovie,
   isSeatViewStep,
   povSeat,
   reclineMode,
   screenMode,
   povVersion,
+  trailerFocusVersion = 0,
   onSelectScreenMode,
+  onExitTrailer,
   onRecenterSeatView,
 }: AuditoriumCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const trailerOverlayRef = useRef<HTMLDivElement | null>(null);
   const [preset, setPreset] = useState<CameraPresetId | null>('overview');
   const [presetVersion, setPresetVersion] = useState(0);
   const [tooltip, setTooltip] = useState<HoveredSeatInfo | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const webglAvailable = useMemo(() => detectWebGLSupport(), []);
+
+  const isTrailerActive = screenMode === 'trailer';
 
   const dpr = IS_SOFTWARE_GL
     ? 1
@@ -123,6 +136,13 @@ export function AuditoriumCanvas({
     setPresetVersion((v) => v + 1);
   };
 
+  // Smoothly frame the giant curved cinema screen when Watch Trailer launches
+  useEffect(() => {
+    if (trailerFocusVersion <= 0 || isSeatViewStep) return;
+    setPreset('back-balcony');
+    setPresetVersion((v) => v + 1);
+  }, [trailerFocusVersion, isSeatViewStep]);
+
   const handleUserInteract = useCallback(() => {
     setPreset((curr) => (curr === null ? curr : null));
   }, []);
@@ -133,6 +153,14 @@ export function AuditoriumCanvas({
       onHoverSeatIdChange(null);
     }
   }, [isSeatViewStep, onHoverSeatIdChange]);
+
+  const handleExitTrailerMode = useCallback(() => {
+    if (onExitTrailer) {
+      onExitTrailer();
+    } else if (onSelectScreenMode) {
+      onSelectScreenMode('motion');
+    }
+  }, [onExitTrailer, onSelectScreenMode]);
 
   return (
     <div
@@ -220,13 +248,31 @@ export function AuditoriumCanvas({
               zoomTargetSeat={focusedSeat}
               onUserInteract={handleUserInteract}
             />
+            <ScreenProjectionBridge
+              enabled={isTrailerActive}
+              overlayRef={trailerOverlayRef}
+            />
           </Canvas>
         </WebGLErrorBoundary>
       )}
 
+      {/* Perspective-aligned YouTube Trailer projected directly onto the 3D curved cinema screen */}
+      {isTrailerActive && webglAvailable && !contextLost && (
+        <TrailerScreenOverlay
+          movie={movie}
+          allMovies={allMovies}
+          overlayRef={trailerOverlayRef}
+          isSeatViewStep={isSeatViewStep}
+          onSelectMovie={onSelectMovie}
+          onExitTrailer={handleExitTrailerMode}
+        />
+      )}
+
       {/* Top Overlay Row: Hint Pill + Seat Inspection HUD (shared flex row prevents overlap) */}
       <div className="pointer-events-none absolute top-3 inset-x-3 z-10 flex items-start justify-between gap-3">
-        <div className="hidden sm:flex min-w-0 items-center gap-2 rounded-lg border border-white/10 bg-[#0c101a]/92 px-3 py-1.5">
+        <div
+          className={`${isTrailerActive && !isSeatViewStep ? 'hidden sm:flex' : 'hidden sm:flex'} min-w-0 items-center gap-2 rounded-lg border border-white/10 bg-[#0c101a]/92 px-3 py-1.5`}
+        >
           <span className="shrink-0 text-xs font-semibold tracking-wide text-slate-200 whitespace-nowrap">
             {isSeatViewStep && povSeat
               ? `Seat POV · ${povSeat.id} (${povSeat.tierLabel})`
@@ -238,15 +284,33 @@ export function AuditoriumCanvas({
           <span className="hidden md:inline min-w-0 truncate text-[11px] text-slate-400">
             {isSeatViewStep
               ? 'Drag or swipe gently to look around from your seat'
-              : 'Drag or 2-finger swipe left/right to rotate 360° • Scroll to zoom • Click any seat'}
+              : isTrailerActive
+                ? 'Official trailer playing on 3D screen • Drag to rotate 360° • Click seats anytime'
+                : 'Drag or 2-finger swipe left/right to rotate 360° • Scroll to zoom • Click any seat'}
           </span>
+          {!isSeatViewStep && onSelectScreenMode && !isTrailerActive && (
+            <button
+              type="button"
+              data-testid="canvas-watch-trailer-btn"
+              onClick={() => {
+                onSelectScreenMode('trailer');
+                triggerPreset('back-balcony');
+              }}
+              className="pointer-events-auto ml-1 inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-400/45 bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-200 whitespace-nowrap transition-colors hover:bg-rose-500/35"
+            >
+              <Film className="h-3 w-3" aria-hidden="true" />
+              <span>Watch Trailer</span>
+            </button>
+          )}
         </div>
 
         {/* Top-Right Interactive Seat Inspection HUD Badge (Seat Step only when a seat is selected) */}
         {!isSeatViewStep && focusedSeat && (
           <div
             data-testid="seat-inspection-hud"
-            className="pointer-events-auto ml-auto flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-cyan-400/35 bg-[#0c101a]/94 px-2.5 py-1.5 shadow-xl sm:gap-2.5 sm:px-3 sm:py-2"
+            className={`pointer-events-auto ml-auto flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-cyan-400/35 bg-[#0c101a]/94 px-2.5 py-1.5 shadow-xl sm:gap-2.5 sm:px-3 sm:py-2 ${
+              isTrailerActive ? 'mt-20 sm:mt-0' : ''
+            }`}
           >
             <div className="flex items-center gap-2">
               <span className="flex h-7 w-7 items-center justify-center rounded-md bg-cyan-500/20 font-mono text-xs font-bold text-cyan-300 tabular-nums">
@@ -301,6 +365,19 @@ export function AuditoriumCanvas({
               >
                 <button
                   type="button"
+                  onClick={() => onSelectScreenMode('trailer')}
+                  aria-pressed={screenMode === 'trailer'}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                    screenMode === 'trailer'
+                      ? 'bg-rose-500 font-semibold text-white'
+                      : 'text-slate-300 hover:bg-white/8 hover:text-white'
+                  }`}
+                >
+                  <Film className="h-3 w-3" aria-hidden="true" />
+                  <span>Watch Trailer</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => onSelectScreenMode('motion')}
                   aria-pressed={screenMode === 'motion'}
                   className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
@@ -309,7 +386,7 @@ export function AuditoriumCanvas({
                       : 'text-slate-300 hover:bg-white/8 hover:text-white'
                   }`}
                 >
-                  <Film className="h-3 w-3" aria-hidden="true" />
+                  <Monitor className="h-3 w-3" aria-hidden="true" />
                   <span>Motion Scene</span>
                 </button>
                 <button

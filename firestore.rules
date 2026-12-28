@@ -91,6 +91,53 @@ service cloud.firestore {
       data.createdAt is timestamp;
     }
 
+    function isValidTicketPass(data) {
+      return data.keys().hasAll([
+        'bookingCode', 'ownerUid', 'showtimeKey', 'venueId', 'venueName', 'audiNumber',
+        'hallName', 'movieId', 'movieTitle', 'dateId', 'dateLabel', 'showtime',
+        'seatIds', 'seatSummary', 'ticketCategory', 'reclineMode', 'addonsSummary',
+        'pickupCode', 'ticketSubtotal', 'addonsSubtotal', 'promoDiscount',
+        'convenienceFee', 'gstAmount', 'refundShieldFee', 'grandTotal',
+        'paymentStatus', 'status', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'bookingCode', 'ownerUid', 'showtimeKey', 'venueId', 'venueName', 'audiNumber',
+        'hallName', 'movieId', 'movieTitle', 'dateId', 'dateLabel', 'showtime',
+        'seatIds', 'seatSummary', 'ticketCategory', 'reclineMode', 'addonsSummary',
+        'pickupCode', 'ticketSubtotal', 'addonsSubtotal', 'promoDiscount',
+        'convenienceFee', 'gstAmount', 'refundShieldFee', 'grandTotal',
+        'paymentStatus', 'status', 'createdAt'
+      ]) &&
+      data.bookingCode is string && data.bookingCode.size() >= 6 && data.bookingCode.size() <= 24 && data.bookingCode.matches('^[A-Z0-9\\-]+$') &&
+      data.ownerUid is string && data.ownerUid.size() <= 128 && (data.ownerUid == '' || isValidId(data.ownerUid)) &&
+      data.showtimeKey is string && data.showtimeKey.size() >= 3 && data.showtimeKey.size() <= 160 &&
+      data.venueId is string && data.venueId.size() >= 1 && data.venueId.size() <= 80 && data.venueId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.venueName is string && data.venueName.size() >= 1 && data.venueName.size() <= 120 &&
+      data.audiNumber is string && data.audiNumber.size() <= 40 &&
+      data.hallName is string && data.hallName.size() >= 1 && data.hallName.size() <= 120 &&
+      data.movieId is string && data.movieId.size() >= 1 && data.movieId.size() <= 80 && data.movieId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.movieTitle is string && data.movieTitle.size() >= 1 && data.movieTitle.size() <= 160 &&
+      data.dateId is string && data.dateId.size() >= 8 && data.dateId.size() <= 20 && data.dateId.matches('^[0-9\\-]+$') &&
+      data.dateLabel is string && data.dateLabel.size() >= 1 && data.dateLabel.size() <= 60 &&
+      data.showtime is string && data.showtime.size() >= 4 && data.showtime.size() <= 20 &&
+      data.seatIds is list && data.seatIds.size() >= 1 && data.seatIds.size() <= 8 && data.seatIds[0] is string &&
+      data.seatSummary is string && data.seatSummary.size() >= 2 && data.seatSummary.size() <= 400 &&
+      data.ticketCategory is string && data.ticketCategory.size() >= 1 && data.ticketCategory.size() <= 120 &&
+      data.reclineMode in ['upright', 'lounge', 'full'] &&
+      data.addonsSummary is string && data.addonsSummary.size() <= 400 &&
+      data.pickupCode is string && data.pickupCode.size() <= 32 &&
+      data.ticketSubtotal is number && data.ticketSubtotal >= 0 &&
+      data.addonsSubtotal is number && data.addonsSubtotal >= 0 &&
+      data.promoDiscount is number && data.promoDiscount >= 0 &&
+      data.convenienceFee is number && data.convenienceFee >= 0 &&
+      data.gstAmount is number && data.gstAmount >= 0 &&
+      data.refundShieldFee is number && data.refundShieldFee >= 0 &&
+      data.grandTotal is number && data.grandTotal >= 0 &&
+      data.paymentStatus is string && data.paymentStatus.size() >= 2 && data.paymentStatus.size() <= 100 &&
+      data.status in ['confirmed', 'cancelled', 'checked_in'] &&
+      data.createdAt is timestamp;
+    }
+
     match /showtimes/{showtimeId} {
       allow get: if isValidId(showtimeId);
       allow list: if isAdmin();
@@ -120,6 +167,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(showtimeId);
     }
 
+    // Private booking records containing guest PII (owner/admin only)
     match /bookings/{bookingId} {
       allow get: if isVerifiedUser() && isValidId(bookingId) && (
         existing().ownerUid == request.auth.uid || isAdmin()
@@ -130,6 +178,7 @@ service cloud.firestore {
       allow create: if isVerifiedUser() &&
         isValidId(bookingId) &&
         isValidBookingRecord(incoming()) &&
+        incoming().bookingCode == bookingId &&
         incoming().ownerUid == request.auth.uid &&
         incoming().status == 'confirmed' &&
         incoming().createdAt == request.time;
@@ -141,6 +190,37 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
+            existing().ownerUid == request.auth.uid &&
+            existing().status == 'confirmed' &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+
+    // Public non-PII verification pass lookup keyed by exact bookingCode (no listing/scraping)
+    match /ticket_passes/{bookingId} {
+      allow get: if isValidId(bookingId);
+      allow list: if isAdmin();
+      allow create: if isValidId(bookingId) &&
+        isValidTicketPass(incoming()) &&
+        incoming().bookingCode == bookingId &&
+        incoming().status == 'confirmed' &&
+        incoming().createdAt == request.time &&
+        (
+          incoming().ownerUid == '' ||
+          (isVerifiedUser() && incoming().ownerUid == request.auth.uid)
+        );
+      allow update: if isValidId(bookingId) &&
+        isValidTicketPass(incoming()) &&
+        incoming().bookingCode == existing().bookingCode &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            isVerifiedUser() &&
             existing().ownerUid == request.auth.uid &&
             existing().status == 'confirmed' &&
             incoming().status == 'cancelled' &&

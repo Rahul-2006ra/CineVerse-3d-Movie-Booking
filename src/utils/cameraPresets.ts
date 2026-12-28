@@ -10,7 +10,7 @@ export type CameraPresetId =
   | 'seat-pov';
 
 export type ReclineMode = 'upright' | 'lounge' | 'full';
-export type ScreenDisplayMode = 'motion' | 'poster';
+export type ScreenDisplayMode = 'motion' | 'poster' | 'trailer';
 export type ViewQualityBadge =
   | 'Prime Center'
   | 'Sweet Spot'

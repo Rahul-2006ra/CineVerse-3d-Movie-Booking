@@ -150,20 +150,27 @@ test('generateRollingShowDates produces 15 consecutive days crossing month/year 
   assert.equal(window2[14].id, '2027-01-09');
 });
 
-test('catalog contains all 8 requested movies running across all 15 days with 4 showtimes', () => {
+test('catalog contains all 8 requested movies with unique verified official trailers running across all 15 days with 4 showtimes', () => {
   const expectedSubtitles = [
     'Avengers: Doomsday',
-    'Dune: Part Three',
-    'Mysaa',
-    'Golmaal 5',
-    'Mahakali',
-    'Love & War',
-    'Shri Ram Janmabhoomi',
-    'Janaadesh - The Broken Verdict',
+    'Avatar: Fire and Ash',
+    'The Fantastic Four: First Steps',
+    'Thunderbolts*',
+    'Captain America: Brave New World',
+    'Deadpool & Wolverine',
+    'Inside Out 2',
+    'Moana 2',
   ];
   assert.equal(MOVIES.length, 8);
+  const seenTrailerIds = new Set<string>();
   for (const name of expectedSubtitles) {
-    assert.ok(MOVIES.some((m) => m.subtitle === name), `Missing movie: ${name}`);
+    const movie = MOVIES.find((m) => m.subtitle === name);
+    assert.ok(movie, `Missing movie: ${name}`);
+    assert.ok(movie.trailer?.youtubeId, `Missing official YouTube trailer ID for ${name}`);
+    assert.ok(!seenTrailerIds.has(movie.trailer.youtubeId), `Duplicate trailer ID reused on ${name}`);
+    seenTrailerIds.add(movie.trailer.youtubeId);
+    assert.ok(movie.trailer.officialChannel.length > 0, `Missing official channel for ${name}`);
+    assert.ok(movie.trailer.watchUrl.startsWith('https://www.youtube.com/watch?v='), `Invalid watch URL for ${name}`);
   }
   assert.deepEqual([...SHOWTIMES], ['10:15 AM', '01:45 PM', '06:30 PM', '10:00 PM']);
 

@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  isBookingVerificationPathname,
+  parseBookingCodeFromPathname,
+} from './config/appConfig';
+import {
   MOVIES,
   SHOWTIMES,
   VENUES,
@@ -75,6 +79,29 @@ import { AdminResetModal } from './components/AdminResetModal';
 import { CancelRefundModal } from './components/CancelRefundModal';
 import { TransferTicketModal } from './components/TransferTicketModal';
 import { ConciergeDrawer } from './components/ConciergeDrawer';
+import { BookingVerificationView } from './components/BookingVerificationView';
+
+interface VerificationRouteState {
+  active: boolean;
+  bookingCode: string | null;
+  rawSegment: string;
+}
+
+function readVerificationRouteFromWindow(): VerificationRouteState {
+  if (typeof window === 'undefined') {
+    return { active: false, bookingCode: null, rawSegment: '' };
+  }
+  const pathname = window.location.pathname;
+  const bookingCode = parseBookingCodeFromPathname(pathname);
+  if (bookingCode) {
+    return { active: true, bookingCode, rawSegment: bookingCode };
+  }
+  if (isBookingVerificationPathname(pathname)) {
+    const rawSegment = pathname.replace(/^\/bookings\//i, '').replace(/\/+$/, '');
+    return { active: true, bookingCode: null, rawSegment };
+  }
+  return { active: false, bookingCode: null, rawSegment: '' };
+}
 
 export default function App() {
   const [showDates, setShowDates] = useState<ShowDateOption[]>(() =>
@@ -107,6 +134,7 @@ export default function App() {
   const [reclineMode, setReclineMode] = useState<ReclineMode>('lounge');
   const [screenMode, setScreenMode] = useState<ScreenDisplayMode>('motion');
   const [povVersion, setPovVersion] = useState(0);
+  const [trailerFocusVersion, setTrailerFocusVersion] = useState(0);
 
   const [addonQuantities, setAddonQuantities] = useState<Record<string, number>>({});
   const [promoCode, setPromoCode] = useState<string>('');
@@ -137,8 +165,35 @@ export default function App() {
   const [paymentProviderLabel, setPaymentProviderLabel] = useState<string>(
     'Simulated Demo Payment · No Actual Money Charged',
   );
+  const [verificationRoute, setVerificationRoute] = useState<VerificationRouteState>(() =>
+    readVerificationRouteFromWindow(),
+  );
 
   const allMovies = useMemo(() => [...customMovies, ...MOVIES], [customMovies]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setVerificationRoute(readVerificationRouteFromWindow());
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const handleOpenVerificationPage = useCallback((bookingCode: string) => {
+    const normalized = bookingCode.trim().toUpperCase();
+    const nextPath = `/bookings/${encodeURIComponent(normalized)}`;
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setVerificationRoute({ active: true, bookingCode: normalized, rawSegment: normalized });
+  }, []);
+
+  const handleCloseVerificationPage = useCallback(() => {
+    if (window.location.pathname !== '/') {
+      window.history.pushState({}, '', '/');
+    }
+    setVerificationRoute({ active: false, bookingCode: null, rawSegment: '' });
+  }, []);
 
   // Subscribe to Firebase Auth for optional Google Cloud Sync
   useEffect(() => {
@@ -516,6 +571,27 @@ export default function App() {
     setBookingError(null);
   };
 
+  const handleWatchTrailerIn3D = useCallback(
+    (movieId: string) => {
+      setIsBoxOfficeOpen(false);
+      if (movieId !== selectedMovieId) {
+        clearActiveHold();
+        setSelectedMovieId(movieId);
+        setSelectedSeatIds([]);
+        setLimitWarning(false);
+        setBookingError(null);
+      }
+      setScreenMode('trailer');
+      setTrailerFocusVersion((v) => v + 1);
+      setActiveStep('seat');
+    },
+    [selectedMovieId, clearActiveHold],
+  );
+
+  const handleExitTrailer = useCallback(() => {
+    setScreenMode('motion');
+  }, []);
+
   const handleSelectDate = (dateId: string) => {
     if (dateId === selectedDateId) return;
     clearActiveHold();
@@ -845,6 +921,17 @@ export default function App() {
     document.body.dataset.step = activeStep;
   }, [activeStep]);
 
+  if (verificationRoute.active) {
+    return (
+      <BookingVerificationView
+        bookingCode={verificationRoute.bookingCode}
+        rawPathSegment={verificationRoute.rawSegment}
+        movies={allMovies}
+        onBackToApp={handleCloseVerificationPage}
+      />
+    );
+  }
+
   const show3DScene = !isBoxOfficeOpen && (activeStep === 'seat' || activeStep === 'view');
 
   return (
@@ -909,9 +996,13 @@ export default function App() {
           onSelectMovie={handleSelectMovie}
           onSelectDate={handleSelectDate}
           onSelectShowtime={handleSelectShowtime}
+          onWatchTrailerIn3D={(movie) => handleWatchTrailerIn3D(movie.id)}
           onOpenTrailer={(movie) => setTrailerMovie(movie)}
           onToggleWatchlist={handleToggleWatchlist}
-          onContinueToSeats={() => setActiveStep('seat')}
+          onContinueToSeats={() => {
+            if (screenMode === 'trailer') setScreenMode('motion');
+            setActiveStep('seat');
+          }}
         />
       )}
 
@@ -921,6 +1012,7 @@ export default function App() {
             <div className="relative h-[320px] sm:h-[400px] lg:h-full lg:w-full">
               <AuditoriumCanvas
                 movie={selectedMovie}
+                allMovies={allMovies}
                 seats={seats}
                 selectedIds={selectedSeatIds}
                 focusedSeatId={
@@ -930,12 +1022,15 @@ export default function App() {
                 onToggleSeat={handleToggleSeat}
                 onHoverSeatIdChange={setHoveredSeatId}
                 onOpenSeatPov={openSeatPovForSeat}
+                onSelectMovie={handleSelectMovie}
                 isSeatViewStep={activeStep === 'view'}
                 povSeat={activeStep === 'view' ? activePovSeat : null}
                 reclineMode={reclineMode}
                 screenMode={screenMode}
                 povVersion={povVersion}
+                trailerFocusVersion={trailerFocusVersion}
                 onSelectScreenMode={setScreenMode}
+                onExitTrailer={handleExitTrailer}
                 onRecenterSeatView={() => setPovVersion((v) => v + 1)}
               />
             </div>
@@ -1025,6 +1120,7 @@ export default function App() {
           onBookAnother={handleBookAnother}
           onOpenCancelModal={(ticket) => setCancelTargetTicket(ticket)}
           onOpenTransferModal={(ticket) => setTransferTargetTicket(ticket)}
+          onOpenVerificationPage={handleOpenVerificationPage}
         />
       )}
 
@@ -1055,6 +1151,10 @@ export default function App() {
         }}
         onOpenCancelModal={(ticket) => setCancelTargetTicket(ticket)}
         onOpenTransferModal={(ticket) => setTransferTargetTicket(ticket)}
+        onOpenVerificationPage={(bookingCode) => {
+          setIsMyBookingsOpen(false);
+          handleOpenVerificationPage(bookingCode);
+        }}
         onClaimTransfer={handleClaimTransfer}
         onOpenAdminReset={() => setIsAdminResetOpen(true)}
       />
@@ -1078,9 +1178,11 @@ export default function App() {
         isWatchlisted={trailerMovie ? watchlistMovieIds.includes(trailerMovie.id) : false}
         bookings={bookingsHistory}
         onClose={() => setTrailerMovie(null)}
+        onWatchTrailerIn3D={(movieId) => handleWatchTrailerIn3D(movieId)}
         onSelectAndBook={(movieId) => {
           handleSelectMovie(movieId);
           setIsBoxOfficeOpen(false);
+          setScreenMode('motion');
           setActiveStep('seat');
         }}
         onToggleWatchlist={handleToggleWatchlist}

@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { extractBookingCodeFromScanInput } from './src/config/appConfig.ts';
 import {
   MOVIES,
   SHOWTIMES,
@@ -241,7 +242,17 @@ async function startServer() {
       res.status(404).json({ error: `Booking "${bookingCode}" not found.` });
       return;
     }
-    res.json({ ticket });
+    const digits = (ticket.guest?.phone ?? '').replace(/\D/g, '');
+    const maskedPhone = digits.length >= 4 ? `••••••${digits.slice(-4)}` : '';
+    const publicTicket = {
+      ...ticket,
+      guest: {
+        fullName: ticket.guest?.fullName ?? '',
+        email: '',
+        phone: maskedPhone,
+      },
+    };
+    res.json({ ticket: publicTicket });
   });
 
   app.get('/api/wallet', async (_req, res) => {
@@ -1375,9 +1386,7 @@ async function startServer() {
   app.post('/api/gate/scan', async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const rawCode = typeof body.bookingCode === 'string' ? body.bookingCode.trim() : '';
-    const extractedCode = rawCode.includes('|')
-      ? (rawCode.split('|')[1] || rawCode).trim().toUpperCase()
-      : rawCode.toUpperCase();
+    const extractedCode = extractBookingCodeFromScanInput(rawCode);
 
     const ticket = extractedCode ? await store.getBookingByCode(extractedCode) : null;
     const nowIso = new Date().toISOString();
@@ -1457,7 +1466,11 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : undefined,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);

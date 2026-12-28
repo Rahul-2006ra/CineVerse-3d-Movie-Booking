@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import {
   Calendar,
   Cloud,
+  ExternalLink,
   Gift,
   History,
   RotateCcw,
@@ -29,6 +30,7 @@ interface MyBookingsModalProps {
   onOpenTicket: (ticket: ConfirmedTicket) => void;
   onOpenCancelModal: (ticket: ConfirmedTicket) => void;
   onOpenTransferModal: (ticket: ConfirmedTicket) => void;
+  onOpenVerificationPage?: (bookingCode: string) => void;
   onClaimTransfer: (transferCode: string, recipient: GuestDetails) => Promise<void>;
   onOpenAdminReset: () => void;
 }
@@ -43,6 +45,7 @@ export function MyBookingsModal({
   onOpenTicket,
   onOpenCancelModal,
   onOpenTransferModal,
+  onOpenVerificationPage,
   onClaimTransfer,
   onOpenAdminReset,
 }: MyBookingsModalProps) {
@@ -352,6 +355,18 @@ export function MyBookingsModal({
                         <Ticket className="h-3 w-3" aria-hidden="true" />
                         <span>View Pass</span>
                       </button>
+
+                      {onOpenVerificationPage && (
+                        <button
+                          type="button"
+                          data-testid={`verify-link-btn-${b.bookingCode}`}
+                          onClick={() => onOpenVerificationPage(b.bookingCode)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/35 bg-[#121826] px-2 py-1.5 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/15"
+                        >
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          <span>Verify</span>
+                        </button>
+                      )}
 
                       {!isCancelled && !isCheckedIn && (
                         <button
