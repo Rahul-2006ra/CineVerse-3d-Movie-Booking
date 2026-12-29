@@ -271,7 +271,7 @@ export function AuditoriumCanvas({
       {/* Top Overlay Row: Hint Pill + Seat Inspection HUD (shared flex row prevents overlap) */}
       <div className="pointer-events-none absolute top-3 inset-x-3 z-10 flex items-start justify-between gap-3">
         <div
-          className={`${isTrailerActive && !isSeatViewStep ? 'hidden sm:flex' : 'hidden sm:flex'} min-w-0 items-center gap-2 rounded-lg border border-white/10 bg-[#0c101a]/92 px-3 py-1.5`}
+          className={`${isTrailerActive && !isSeatViewStep ? 'hidden' : 'hidden sm:flex'} min-w-0 items-center gap-2 rounded-lg border border-white/10 bg-[#0c101a]/92 px-3 py-1.5`}
         >
           <span className="shrink-0 text-xs font-semibold tracking-wide text-slate-200 whitespace-nowrap">
             {isSeatViewStep && povSeat
@@ -309,7 +309,7 @@ export function AuditoriumCanvas({
           <div
             data-testid="seat-inspection-hud"
             className={`pointer-events-auto ml-auto flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-cyan-400/35 bg-[#0c101a]/94 px-2.5 py-1.5 shadow-xl sm:gap-2.5 sm:px-3 sm:py-2 ${
-              isTrailerActive ? 'mt-20 sm:mt-0' : ''
+              isTrailerActive ? 'mt-12 sm:mt-11' : ''
             }`}
           >
             <div className="flex items-center gap-2">

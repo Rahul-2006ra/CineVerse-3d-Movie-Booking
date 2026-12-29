@@ -40,6 +40,7 @@ export function TrailerScreenOverlay({
   onExitTrailer,
 }: TrailerScreenOverlayProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const isIframeLoadedRef = useRef(false);
   const [status, setStatus] = useState<PlayerStatus>('loading');
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(true);
@@ -68,6 +69,7 @@ export function TrailerScreenOverlay({
 
   // Reset player UI state cleanly whenever active movie changes
   useEffect(() => {
+    isIframeLoadedRef.current = false;
     setErrorCode(null);
     setInteractWithPlayer(false);
     setIsMuted(true);
@@ -82,16 +84,21 @@ export function TrailerScreenOverlay({
 
   const sendYouTubeCommand = useCallback(
     (func: 'playVideo' | 'pauseVideo' | 'mute' | 'unMute' | 'stopVideo') => {
+      if (!isIframeLoadedRef.current) return;
       const win = iframeRef.current?.contentWindow;
       if (!win) return;
-      win.postMessage(
-        JSON.stringify({
-          event: 'command',
-          func,
-          args: [],
-        }),
-        'https://www.youtube.com',
-      );
+      try {
+        win.postMessage(
+          JSON.stringify({
+            event: 'command',
+            func,
+            args: [],
+          }),
+          'https://www.youtube.com',
+        );
+      } catch {
+        // Ignore cross-origin postMessage failure while frame transitions
+      }
     },
     [],
   );
@@ -102,8 +109,8 @@ export function TrailerScreenOverlay({
 
     const handleMessage = (event: MessageEvent) => {
       if (
-        typeof event.origin !== 'string' ||
-        !event.origin.includes('youtube.com')
+        event.origin !== 'https://www.youtube.com' &&
+        event.origin !== 'https://www.youtube-nocookie.com'
       ) {
         return;
       }
@@ -166,6 +173,7 @@ export function TrailerScreenOverlay({
 
   // Subscribe to YouTube API events once iframe loads
   const handleIframeLoad = useCallback(() => {
+    isIframeLoadedRef.current = true;
     setStatus((curr) => (curr === 'loading' ? 'ready' : curr));
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
@@ -194,13 +202,6 @@ export function TrailerScreenOverlay({
       // Cross-origin postMessage ignored safely
     }
   }, [movie.id]);
-
-  // Stop previous trailer cleanly when exiting or switching
-  useEffect(() => {
-    return () => {
-      sendYouTubeCommand('stopVideo');
-    };
-  }, [movie.id, sendYouTubeCommand]);
 
   const handleTogglePlay = () => {
     if (!hasValidEmbed || status === 'error') return;
@@ -253,7 +254,7 @@ export function TrailerScreenOverlay({
               ref={iframeRef}
               src={embedUrl}
               title={`${movie.subtitle} — Official Trailer`}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               referrerPolicy="strict-origin-when-cross-origin"
               allowFullScreen
               onLoad={handleIframeLoad}
@@ -308,16 +309,16 @@ export function TrailerScreenOverlay({
         )}
       </div>
 
-      {/* Floating Compact Trailer Controls Bar (never overlaps 3D camera presets or Seat POV HUD) */}
+      {/* Floating Compact Trailer Controls Bar (single-row, never overlaps 3D screen or Seat POV HUD) */}
       <div
         data-testid="trailer-controls-bar"
-        className={`pointer-events-auto absolute left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-400/35 bg-[#0b101b]/95 px-2.5 py-2 shadow-2xl sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:flex-nowrap sm:gap-2.5 sm:px-3.5 ${
-          isSeatViewStep ? 'top-14 sm:top-14' : 'top-3 sm:top-14'
+        className={`pointer-events-auto absolute left-1/2 z-20 flex max-w-[calc(100%-1.25rem)] -translate-x-1/2 flex-nowrap items-center gap-1.5 overflow-x-auto rounded-xl border border-cyan-400/35 bg-[#0b101b]/95 px-2 py-1.5 shadow-2xl sm:gap-2.5 sm:px-3.5 ${
+          isSeatViewStep ? 'top-12 sm:top-14' : 'top-2.5 sm:top-3'
         }`}
         role="region"
         aria-label="In-theatre trailer controls"
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" aria-hidden="true" />
           <label htmlFor="trailer-movie-switcher" className="sr-only">
             Switch trailer movie
@@ -327,7 +328,7 @@ export function TrailerScreenOverlay({
             data-testid="trailer-movie-switcher"
             value={movie.id}
             onChange={(e) => onSelectMovie(e.target.value)}
-            className="max-w-[140px] sm:max-w-[180px] truncate rounded-md border border-white/15 bg-[#121a2b] px-2 py-1 text-xs font-semibold text-white focus:border-cyan-400 focus:outline-none"
+            className="w-[120px] shrink-0 truncate rounded-md border border-white/15 bg-[#121a2b] px-1.5 py-1 text-xs font-semibold text-white focus:border-cyan-400 focus:outline-none sm:w-auto sm:max-w-[180px] sm:px-2"
           >
             {allMovies.map((m) => (
               <option key={m.id} value={m.id} className="bg-[#0d121d] text-slate-100">
@@ -342,7 +343,7 @@ export function TrailerScreenOverlay({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 sm:flex-nowrap sm:gap-1.5">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1 sm:gap-1.5">
           <button
             type="button"
             data-testid="trailer-play-pause-btn"
@@ -422,7 +423,8 @@ export function TrailerScreenOverlay({
             className="inline-flex items-center gap-1 rounded-md bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 whitespace-nowrap transition-colors hover:bg-cyan-400"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Exit Trailer</span>
+            <span className="sm:hidden">Exit</span>
+            <span className="hidden sm:inline">Exit Trailer</span>
           </button>
         </div>
       </div>

@@ -17,7 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { buildBookingVerificationUrl } from '../config/appConfig';
-import type { MovieOption } from '../data/movies';
+import { VENUES, type MovieOption } from '../data/movies';
 import { RECLINE_CONFIGS } from '../utils/cameraPresets';
 import {
   buildWhatsappSplitMessage,
@@ -422,7 +422,15 @@ export function TicketPassView({
                   </p>
                 )}
                 <p className="mt-1 text-sm text-amber-200/90 print:text-slate-700">
-                  {ticket.venueName} ·{' '}
+                  {ticket.venueName}
+                  {(() => {
+                    const resolvedCity =
+                      ticket.cityName || VENUES.find((v) => v.id === ticket.venueId)?.cityName || '';
+                    return resolvedCity && !ticket.venueName.toLowerCase().includes(resolvedCity.toLowerCase())
+                      ? `, ${resolvedCity}`
+                      : '';
+                  })()}{' '}
+                  ·{' '}
                   {ticket.audiNumber && !ticket.hallName.includes(ticket.audiNumber) ? (
                     <>
                       <strong className="text-white print:text-slate-950">

@@ -29,6 +29,7 @@ import {
   type AddonSelection,
   type ConfirmedTicket,
 } from '../utils/seating';
+import { VENUES } from '../data/movies';
 import type { ReclineMode } from '../utils/cameraPresets';
 
 const app = initializeApp(firebaseConfig);
@@ -305,6 +306,7 @@ export async function fetchTicketPassFromFirestore(
           : `${venueId}::${movieId}::${dateId}::${showtime}`,
       venueId,
       venueName: typeof data.venueName === 'string' ? data.venueName : venueId,
+      cityName: VENUES.find((v) => v.id === venueId)?.cityName,
       audiNumber: typeof data.audiNumber === 'string' && data.audiNumber ? data.audiNumber : undefined,
       hallName: typeof data.hallName === 'string' ? data.hallName : '',
       movieId,

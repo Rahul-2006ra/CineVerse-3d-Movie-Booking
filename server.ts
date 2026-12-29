@@ -140,6 +140,30 @@ function verifyAdminRequest(req: express.Request, env: NodeJS.ProcessEnv = proce
   return { ok: true };
 }
 
+function isValidShowDateId(dateId: string): { ok: true } | { ok: false; error: string } {
+  const match = dateId.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) {
+    return { ok: false, error: 'Invalid show date format.' };
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    return { ok: false, error: 'Invalid calendar show date.' };
+  }
+  // Allow a 1-day UTC grace window so global clients (UTC-12 to UTC+14) never hit false rejections
+  const earliestAllowed = Date.now() - 36 * 60 * 60 * 1000;
+  if (parsed.getTime() < earliestAllowed) {
+    return { ok: false, error: 'Cannot book or hold seats for a past show date.' };
+  }
+  return { ok: true };
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
@@ -623,8 +647,9 @@ async function startServer() {
       res.status(400).json({ error: 'Selected venue, movie, or showtime is invalid.' });
       return;
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateId)) {
-      res.status(400).json({ error: 'Invalid show date.' });
+    const holdDateCheck = isValidShowDateId(dateId);
+    if (!holdDateCheck.ok) {
+      res.status(400).json({ error: holdDateCheck.error });
       return;
     }
     if (seatIds.length === 0 || seatIds.length > 8) {
@@ -721,8 +746,9 @@ async function startServer() {
       res.status(400).json({ error: 'Selected movie, venue, or showtime is invalid.' });
       return;
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateId)) {
-      res.status(400).json({ error: 'Invalid show date format.' });
+    const orderDateCheck = isValidShowDateId(dateId);
+    if (!orderDateCheck.ok) {
+      res.status(400).json({ error: orderDateCheck.error });
       return;
     }
     if (!paymentMethod) {

@@ -17,7 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { buildBookingVerificationUrl } from '../config/appConfig';
-import type { MovieOption } from '../data/movies';
+import { VENUES, type MovieOption } from '../data/movies';
 import { fetchBookingByCode } from '../lib/bookingApi';
 import { formatScanTime } from '../utils/operations';
 import { formatCurrency, type ConfirmedTicket } from '../utils/seating';
@@ -326,6 +326,13 @@ export function BookingVerificationView({
                       <MapPin className="h-4 w-4 shrink-0 text-amber-300 print:hidden" aria-hidden="true" />
                       <span>
                         {ticket.venueName}
+                        {(() => {
+                          const resolvedCity =
+                            ticket.cityName || VENUES.find((v) => v.id === ticket.venueId)?.cityName || '';
+                          return resolvedCity && !ticket.venueName.toLowerCase().includes(resolvedCity.toLowerCase())
+                            ? `, ${resolvedCity}`
+                            : '';
+                        })()}
                         {ticket.audiNumber && !ticket.hallName.includes(ticket.audiNumber)
                           ? ` · ${ticket.audiNumber}`
                           : ''}
@@ -427,7 +434,20 @@ export function BookingVerificationView({
                     </span>
                   </div>
 
-                  <div className="col-span-2">
+                  <div>
+                    <span className="block text-xs text-slate-400 print:text-slate-500">
+                      City
+                    </span>
+                    <span
+                      data-testid="verified-city"
+                      className="mt-0.5 block text-sm font-semibold text-white print:text-slate-950"
+                    >
+                      {ticket.cityName ||
+                        VENUES.find((v) => v.id === ticket.venueId)?.cityName ||
+                        'India'}
+                    </span>
+                  </div>
+                  <div>
                     <span className="block text-xs text-slate-400 print:text-slate-500">
                       Guest
                     </span>
