@@ -5,6 +5,7 @@ import {
   Clock,
   Cloud,
   Film,
+  HelpCircle,
   MapPin,
   Sparkles,
   Ticket,
@@ -47,6 +48,7 @@ interface HeaderBarProps {
   onToggleBoxOffice: () => void;
   onOpenMyBookings: () => void;
   onOpenConcierge: () => void;
+  onOpenGuide: () => void;
   onToggleCloudSignIn: () => void;
 }
 
@@ -81,6 +83,7 @@ export function HeaderBar({
   onToggleBoxOffice,
   onOpenMyBookings,
   onOpenConcierge,
+  onOpenGuide,
   onToggleCloudSignIn,
 }: HeaderBarProps) {
   const cityVenues = VENUES.filter((v) => v.cityId === selectedCityId);
@@ -91,23 +94,23 @@ export function HeaderBar({
       <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2 sm:px-4 sm:py-3 lg:px-6">
         {/* Brand, Movie Selector & Theater Venue Selector */}
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
-          <div className="flex w-full sm:w-auto items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
+          <div className="flex w-full sm:w-auto items-center justify-between gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0">
               <div className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-lg border border-cyan-400/30 bg-cyan-500/15 text-cyan-300">
                 <Film className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
               </div>
-              <span className="font-display text-base sm:text-lg font-bold tracking-tight text-white">
+              <span className="font-display text-[15px] sm:text-lg font-bold tracking-tight text-white">
                 CineVerse 3D
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:hidden">
+            <div className="flex items-center gap-1 sm:hidden">
               <button
                 type="button"
                 onClick={onOpenConcierge}
                 data-testid="mobile-concierge-btn"
                 title="CineVerse AI Concierge"
-                className="inline-flex items-center gap-1 rounded-md border border-cyan-400/40 bg-cyan-500/15 px-2 py-1 text-[11px] font-semibold text-cyan-200 whitespace-nowrap transition-colors"
+                className="inline-flex items-center gap-1 rounded-md border border-cyan-400/40 bg-cyan-500/15 px-1.5 py-1 text-[11px] font-semibold text-cyan-200 whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
               >
                 <Sparkles className="h-3 w-3" aria-hidden="true" />
                 <span>AI</span>
@@ -117,22 +120,32 @@ export function HeaderBar({
                 onClick={onToggleBoxOffice}
                 aria-pressed={isBoxOfficeOpen}
                 title="Box Office & Revenue Analytics"
-                className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
                   isBoxOfficeOpen
                     ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
                     : 'border-white/12 bg-[#121826] text-slate-300'
                 }`}
               >
-                <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+                <BarChart3 className="h-3 w-3" aria-hidden="true" />
                 <span>Revenue</span>
               </button>
               <button
                 type="button"
                 onClick={onOpenMyBookings}
-                className="inline-flex items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/12 px-2 py-1 text-[11px] font-semibold text-cyan-200 whitespace-nowrap transition-colors"
+                className="inline-flex items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/12 px-1.5 py-1 text-[11px] font-semibold text-cyan-200 whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
               >
                 <Ticket className="h-3 w-3" aria-hidden="true" />
                 <span>Passes{bookingsCount > 0 ? ` (${bookingsCount})` : ''}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenGuide}
+                data-testid="mobile-guide-btn"
+                title="3D Cinema Guide"
+                aria-label="Open cinema guide"
+                className="inline-flex items-center justify-center rounded-md border border-white/12 bg-[#121826] p-1 text-slate-300 transition-colors hover:border-cyan-400/40 hover:text-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+              >
+                <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -309,7 +322,14 @@ export function HeaderBar({
                     data-testid={`step-btn-${step.id}`}
                     onClick={() => onSelectStep(step.id)}
                     aria-current={isActive ? 'step' : undefined}
-                    className={`rounded-md px-2 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    title={
+                      isActive
+                        ? `${step.label} (current step)`
+                        : isCompleted
+                          ? `${step.label} (completed — click to revisit)`
+                          : `Go to ${step.label}`
+                    }
+                    className={`rounded-md px-2 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
                       isActive
                         ? 'border border-cyan-400/50 bg-cyan-500/15 text-cyan-300'
                         : isCompleted
@@ -408,12 +428,24 @@ export function HeaderBar({
                 onClick={onOpenMyBookings}
                 data-testid="header-wallet-pill"
                 title="CineVerse Cash Wallet Balance"
-                className="hidden lg:inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-300 whitespace-nowrap transition-colors hover:bg-emerald-500/25"
+                className="hidden lg:inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-300 whitespace-nowrap transition-colors hover:bg-emerald-500/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"
               >
                 <Wallet className="h-3 w-3" aria-hidden="true" />
                 <span>₹{Math.round(walletBalance).toLocaleString('en-IN')}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              data-testid="header-guide-btn"
+              title="3D Cinema Guide"
+              aria-label="Open cinema guide"
+              className="inline-flex items-center gap-1 rounded-md border border-white/12 bg-[#121826] px-2 py-1 text-[11px] font-medium text-slate-300 whitespace-nowrap transition-colors hover:border-cyan-400/40 hover:text-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
+            >
+              <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden xl:inline">Guide</span>
+            </button>
           </div>
         </nav>
       </div>

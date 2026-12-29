@@ -80,6 +80,14 @@ import { CancelRefundModal } from './components/CancelRefundModal';
 import { TransferTicketModal } from './components/TransferTicketModal';
 import { ConciergeDrawer } from './components/ConciergeDrawer';
 import { BookingVerificationView } from './components/BookingVerificationView';
+import { OnboardingGuide } from './components/OnboardingGuide';
+import {
+  ONBOARDING_SEEN_KEY,
+  clampOnboardingStep,
+  getBrowserStorage,
+  safeWriteStorageFlag,
+  shouldAutoOpenOnboarding,
+} from './utils/onboarding';
 
 interface VerificationRouteState {
   active: boolean;
@@ -168,6 +176,10 @@ export default function App() {
   const [verificationRoute, setVerificationRoute] = useState<VerificationRouteState>(() =>
     readVerificationRouteFromWindow(),
   );
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(() =>
+    shouldAutoOpenOnboarding(readVerificationRouteFromWindow().active, getBrowserStorage()),
+  );
+  const [onboardingStep, setOnboardingStep] = useState(0);
 
   const allMovies = useMemo(() => [...customMovies, ...MOVIES], [customMovies]);
 
@@ -584,6 +596,9 @@ export default function App() {
       setScreenMode('trailer');
       setTrailerFocusVersion((v) => v + 1);
       setActiveStep('seat');
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     },
     [selectedMovieId, clearActiveHold],
   );
@@ -647,6 +662,18 @@ export default function App() {
     }
     setActiveStep(step);
   };
+
+  const handleDismissOnboarding = useCallback(() => {
+    safeWriteStorageFlag(getBrowserStorage(), ONBOARDING_SEEN_KEY, true);
+    setIsOnboardingOpen(false);
+  }, []);
+
+  const handleOpenGuide = useCallback(() => {
+    setIsBoxOfficeOpen(false);
+    setActiveStep((prev) => (prev === 'view' ? 'view' : 'seat'));
+    setOnboardingStep(0);
+    setIsOnboardingOpen(true);
+  }, []);
 
   const handleCreatePaymentOrder = async (
     guest: GuestDetails,
@@ -960,6 +987,7 @@ export default function App() {
         onToggleBoxOffice={() => setIsBoxOfficeOpen((open) => !open)}
         onOpenMyBookings={() => setIsMyBookingsOpen(true)}
         onOpenConcierge={() => setIsConciergeOpen(true)}
+        onOpenGuide={handleOpenGuide}
         onToggleCloudSignIn={handleToggleCloudSignIn}
       />
 
@@ -1032,6 +1060,14 @@ export default function App() {
                 onSelectScreenMode={setScreenMode}
                 onExitTrailer={handleExitTrailer}
                 onRecenterSeatView={() => setPovVersion((v) => v + 1)}
+              />
+              <OnboardingGuide
+                isOpen={isOnboardingOpen}
+                stepIndex={onboardingStep}
+                isSeatViewStep={activeStep === 'view'}
+                onStepChange={(idx) => setOnboardingStep(clampOnboardingStep(idx))}
+                onDismiss={handleDismissOnboarding}
+                onTrySeatPov={handleContinueToSeatView}
               />
             </div>
 

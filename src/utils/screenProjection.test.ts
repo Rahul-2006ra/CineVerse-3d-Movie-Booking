@@ -88,6 +88,20 @@ test('YouTube URL & ID validation helpers enforce valid official IDs and safe em
   assert.ok(embed.includes('playsinline=1'));
   assert.ok(embed.includes('origin=https%3A%2F%2Fcineverse-3d-2.ai.studio'));
 
+  const unmutedEmbed = buildYouTubeEmbedUrl('399Ez7WHK5s', {
+    autoplay: true,
+    muted: false,
+    origin: 'https://cineverse-3d-2.ai.studio',
+  });
+  assert.ok(unmutedEmbed.includes('autoplay=1'));
+  assert.ok(unmutedEmbed.includes('mute=0'));
+
+  const defaultEmbed = buildYouTubeEmbedUrl('nb_fFj_0rq8', {
+    autoplay: true,
+    origin: 'https://cineverse-3d-2.ai.studio',
+  });
+  assert.ok(defaultEmbed.includes('mute=0'));
+
   assert.ok(describeYouTubeError(150).includes('Embedding is restricted'));
   assert.ok(describeYouTubeError(100).includes('unavailable'));
 });

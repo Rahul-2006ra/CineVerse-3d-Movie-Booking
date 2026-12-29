@@ -93,7 +93,7 @@ export function BookingDrawer({
             <button
               type="button"
               onClick={onClearSeats}
-              className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-400 transition-colors hover:bg-white/8 hover:text-slate-200"
+              className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-400 transition-colors hover:bg-white/8 hover:text-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Clear</span>
@@ -275,6 +275,16 @@ export function BookingDrawer({
           </div>
         </div>
 
+        <p className="text-[11px] leading-snug text-slate-400">
+          Tip: Select a seat, then click its eye icon to preview the screen in 3D POV.
+        </p>
+
+        <p className="sr-only" aria-live="polite">
+          {selectedSeats.length === 0
+            ? 'No seats selected.'
+            : `${selectedSeats.length} ${selectedSeats.length === 1 ? 'seat' : 'seats'} selected: ${selectedSeats.map((s) => s.id).join(', ')}. Total ${formatCurrency(summary.total)}.`}
+        </p>
+
         {limitWarning && (
           <p
             role="alert"
@@ -325,7 +335,7 @@ export function BookingDrawer({
                     onClick={() => onOpenSeatPov(seat)}
                     title={`See from seat ${seat.id}`}
                     aria-label={`See from seat ${seat.id}`}
-                    className="ml-0.5 rounded p-0.5 text-cyan-300 transition-colors hover:bg-cyan-400/20 hover:text-white"
+                    className="ml-0.5 rounded p-0.5 text-cyan-300 transition-colors hover:bg-cyan-400/20 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-400"
                   >
                     <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -333,7 +343,7 @@ export function BookingDrawer({
                     type="button"
                     onClick={() => onToggleSeat(seat)}
                     aria-label={`Remove seat ${seat.id}`}
-                    className="rounded p-0.5 text-cyan-300 transition-colors hover:bg-cyan-400/20 hover:text-white"
+                    className="rounded p-0.5 text-cyan-300 transition-colors hover:bg-cyan-400/20 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-400"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>

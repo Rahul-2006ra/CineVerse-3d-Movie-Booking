@@ -395,6 +395,11 @@ export function PreviewCheckoutView({
               <span>{holdRemainingSeconds <= 120 ? 'Expiring soon:' : 'Time left:'}</span>
               <span data-testid="seat-hold-countdown">{formatHoldClock(holdRemainingSeconds)}</span>
             </div>
+            {holdRemainingSeconds <= 120 && (
+              <span className="sr-only" role="status" aria-live="polite">
+                Seat hold expiring soon. Complete payment to keep your seats.
+              </span>
+            )}
           </div>
         )}
 
@@ -791,7 +796,13 @@ export function PreviewCheckoutView({
                     <span>
                       Food & Add-ons
                       {selectedAddons.length > 0
-                        ? ` (${selectedAddons.reduce((s, a) => s + a.quantity, 0)} items)`
+                        ? (() => {
+                            const totalQty = selectedAddons.reduce(
+                              (s, a) => s + a.quantity,
+                              0,
+                            );
+                            return ` (${totalQty} ${totalQty === 1 ? 'item' : 'items'})`;
+                          })()
                         : ''}
                     </span>
                     <span className="font-mono tabular-nums">

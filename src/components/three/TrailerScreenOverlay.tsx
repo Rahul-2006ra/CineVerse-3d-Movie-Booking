@@ -41,9 +41,10 @@ export function TrailerScreenOverlay({
 }: TrailerScreenOverlayProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const isIframeLoadedRef = useRef(false);
+  const userMutedRef = useRef(false);
   const [status, setStatus] = useState<PlayerStatus>('loading');
   const [isPlaying, setIsPlaying] = useState(true);
-  const [isMuted, setIsMuted] = useState(true);
+  const [isMuted, setIsMuted] = useState(false);
   const [errorCode, setErrorCode] = useState<number | null>(null);
   const [interactWithPlayer, setInteractWithPlayer] = useState(false);
 
@@ -61,7 +62,7 @@ export function TrailerScreenOverlay({
     const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
     return buildYouTubeEmbedUrl(videoId, {
       autoplay: true,
-      muted: true,
+      muted: false,
       controls: true,
       origin,
     });
@@ -70,9 +71,10 @@ export function TrailerScreenOverlay({
   // Reset player UI state cleanly whenever active movie changes
   useEffect(() => {
     isIframeLoadedRef.current = false;
+    userMutedRef.current = false;
     setErrorCode(null);
     setInteractWithPlayer(false);
-    setIsMuted(true);
+    setIsMuted(false);
     if (!hasValidEmbed || !videoId) {
       setStatus('unavailable');
       setIsPlaying(false);
@@ -124,7 +126,9 @@ export function TrailerScreenOverlay({
 
       if (payload.event === 'onReady') {
         setStatus((curr) => (curr === 'error' ? curr : 'ready'));
-        sendYouTubeCommand('mute');
+        if (!userMutedRef.current) {
+          sendYouTubeCommand('unMute');
+        }
         sendYouTubeCommand('playVideo');
       } else if (payload.event === 'onStateChange') {
         const code = Number(payload.info);
@@ -139,6 +143,9 @@ export function TrailerScreenOverlay({
           setIsPlaying(false);
         } else if (code === 3) {
           setStatus('loading');
+        } else if (code === -1 || code === 5) {
+          setStatus('ready');
+          setIsPlaying(false);
         }
       } else if (payload.event === 'onError') {
         const code = Number(payload.info);
@@ -156,6 +163,8 @@ export function TrailerScreenOverlay({
             setIsPlaying(false);
           } else if (info.playerState === 0) {
             setStatus('ended');
+            setIsPlaying(false);
+          } else if (info.playerState === -1 || info.playerState === 5) {
             setIsPlaying(false);
           }
         }
@@ -219,9 +228,11 @@ export function TrailerScreenOverlay({
   const handleToggleMute = () => {
     if (!hasValidEmbed || status === 'error') return;
     if (isMuted) {
+      userMutedRef.current = false;
       sendYouTubeCommand('unMute');
       setIsMuted(false);
     } else {
+      userMutedRef.current = true;
       sendYouTubeCommand('mute');
       setIsMuted(true);
     }

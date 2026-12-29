@@ -61,7 +61,7 @@ export function SeatViewOverlay({
                   type="button"
                   onClick={() => onSelectPovSeat(seat.id)}
                   aria-pressed={active}
-                  className={`rounded-md px-2.5 py-1 font-mono text-xs font-medium tabular-nums transition-colors ${
+                  className={`rounded-md px-2.5 py-1 font-mono text-xs font-medium tabular-nums transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
                     active
                       ? 'bg-cyan-500 font-semibold text-slate-950 shadow-sm'
                       : 'border border-white/12 bg-[#0c111d]/95 text-slate-200 hover:border-cyan-400/50'
@@ -156,7 +156,7 @@ export function SeatViewOverlay({
                       type="button"
                       onClick={() => onSelectReclineMode(mode)}
                       aria-pressed={active}
-                      className={`rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                      className={`rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400 ${
                         active
                           ? 'bg-cyan-500 font-semibold text-slate-950'
                           : 'text-slate-300 hover:bg-white/8 hover:text-white'
@@ -177,7 +177,7 @@ export function SeatViewOverlay({
               <button
                 type="button"
                 onClick={onBackToSeatMap}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#141b2c] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 whitespace-nowrap transition-colors hover:bg-white/10"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#141b2c] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 whitespace-nowrap transition-colors hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400"
               >
                 <ArrowLeft className="h-3 w-3" aria-hidden="true" />
                 <span>Back to Seats</span>
@@ -185,7 +185,7 @@ export function SeatViewOverlay({
               <button
                 type="button"
                 onClick={onContinueToPreview}
-                className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 whitespace-nowrap transition-colors hover:bg-cyan-400"
+                className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 whitespace-nowrap transition-colors hover:bg-cyan-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300"
               >
                 <span>Continue to Checkout</span>
                 <ArrowRight className="h-3 w-3" aria-hidden="true" />
