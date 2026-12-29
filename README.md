@@ -70,7 +70,7 @@ Conventional movie ticket booking relies on flat 2D grids of squares. Users rare
 
 ## 3. How CineVerse 3D Works
 
-The app opens directly in **`2. Seat`** inside the 3D auditorium so visitors can experience the spatial hall immediately, and users can step freely across **`1. Time` → `2. Seat` → `3. View` → `4. Preview` → `5. Ticket`**:
+The app opens directly in **`2. Seat`** inside the 3D auditorium so visitors can experience the spatial hall immediately. First-time visitors also see a compact, dismissible **5-step onboarding guide** (`Explore the auditorium`, `Zoom and camera presets`, `Choose your seat`, `Inspect your seat`, `Experience your seat`) that can be reopened anytime via the **Guide** button in the header without resetting booking state. Users can step freely across **`1. Time` → `2. Seat` → `3. View` → `4. Preview` → `5. Ticket`**:
 
 1. **Explore the available movies (`1. Time`):** Browse the 8-movie catalog (plus any partner-programmed titles), filter by city and venue tier, toggle watchlists, and read/submit audience reviews.
 2. **Watch an official trailer on the virtual cinema screen:** Click **Watch Trailer** from any movie card (or the auditorium overlay) to frame the curved 3D screen and play the official studio YouTube trailer directly inside the theatre.
@@ -134,7 +134,7 @@ Every technology below is verified directly from `package.json`, `server.ts`, an
 ### Tooling & Testing
 - **Vite 8** (`vite`, `@vitejs/plugin-react`) — Fast bundling, asset handling, and dev middleware.
 - **ESLint + Firebase Security Rules Plugin** (`eslint`, `@firebase/eslint-plugin-security-rules`) — Audits `firestore.rules`.
-- **Built-in `node:test`** — 8 unit-test modules covering config normalization, payment signing/verification, seat-store ACID transactions, operations, screen projection homography, seating math, and ticket verification.
+- **Built-in `node:test`** — 9 unit-test modules covering config normalization, payment signing/verification, seat-store ACID transactions, operations, screen projection homography, seating math, onboarding state helpers, and ticket verification.
 
 ---
 
@@ -260,7 +260,7 @@ Key variables from `.env.example`:
 | Variable | Default / Required | Purpose |
 | :--- | :--- | :--- |
 | `GEMINI_API_KEY` | Optional | Enables Gemini-backed replies in `POST /api/ai/concierge` (falls back to deterministic smart matchmaker if unset) |
-| `APP_URL` | Optional | Runtime hosting URL for self-referential links |
+| `APP_URL` | `https://cineverse-3d-2.ai.studio` (optional override) | Runtime hosting URL for self-referential links |
 | `VITE_PUBLIC_APP_URL` | `https://cineverse-3d-2.ai.studio` | Public base URL encoded into generated booking QR codes (localhost URLs are automatically ignored) |
 | `SEAT_STORE_DRIVER` | `sqlite` | Transactional DB driver: `sqlite` or `postgres` |
 | `DATABASE_URL` | Optional | PostgreSQL connection string (auto-selects `postgres` with `FOR UPDATE` locking when set) |
@@ -289,7 +289,7 @@ The production server serves static files from `dist/` and routes all SPA paths 
 ```bash
 npm run lint
 npx eslint firestore.rules
-npx tsx --test src/config/appConfig.test.ts src/lib/paymentAdapter.test.ts src/lib/seatStoreAdapter.test.ts src/utils/operations.test.ts src/utils/screenProjection.test.ts src/utils/seating.test.ts src/utils/sprint4.test.ts src/utils/verification.test.ts
+npx tsx --test src/config/appConfig.test.ts src/lib/paymentAdapter.test.ts src/lib/seatStoreAdapter.test.ts src/utils/onboarding.test.ts src/utils/operations.test.ts src/utils/screenProjection.test.ts src/utils/seating.test.ts src/utils/sprint4.test.ts src/utils/verification.test.ts
 ```
 
 ---
@@ -313,7 +313,8 @@ npx tsx --test src/config/appConfig.test.ts src/lib/paymentAdapter.test.ts src/l
     ├── data/
     │   └── movies.ts                 # 8-movie catalog, official YouTube trailer metadata, 4 cities / 12 venues, 15-day schedule
     ├── components/
-    │   ├── HeaderBar.tsx             # Movie/city/venue/date/showtime bar, step stepper & utility triggers
+    │   ├── HeaderBar.tsx             # Movie/city/venue/date/showtime bar, step stepper & utility triggers (incl. Guide)
+    │   ├── OnboardingGuide.tsx       # Dismissible, keyboard-accessible 5-step first-time user guide
     │   ├── TimeSelectionView.tsx     # 8-movie grid, 15-day calendar, reviews, watchlist & trailer actions
     │   ├── BookingDrawer.tsx         # Synchronized 2D seat mini-map, pricing summary & Best Available finder
     │   ├── SeatViewOverlay.tsx       # Seat POV HUD, recline angle controls & sightline stats
@@ -339,6 +340,7 @@ npx tsx --test src/config/appConfig.test.ts src/lib/paymentAdapter.test.ts src/l
     │   └── firebase.ts               # Firebase Auth & Firestore sync/verification helpers
     └── utils/
         ├── cameraPresets.ts          # 360° orbit math, Seat POV poses, recline configs & sweet-spot scorer
+        ├── onboarding.ts             # 5-step guide definitions & safe localStorage helpers
         ├── screenProjection.ts       # Pure homography solver & YouTube URL helpers
         ├── seating.ts                # Seat coordinates, INR pricing, GST, promos, F&B & validation
         ├── concierge.ts              # Query parser & deterministic smart matchmaker fallback
