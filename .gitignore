@@ -7,4 +7,7 @@ coverage/
 .env*
 !.env.example
 .cineverse-data/
-
+CineVerse_3D_OpenVerse26_Report.docx
+CineVerse_3D_OpenVerse26_Report.pdf
+CineVerse_3D_User_Guide.docx
+CineVerse_3D_User_Guide.pdf

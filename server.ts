@@ -1489,6 +1489,42 @@ async function startServer() {
     });
   });
 
+  app.get('/download/report.pdf', (_req, res) => {
+    const filePath = path.resolve(__dirname, 'CineVerse_3D_OpenVerse26_Report.pdf');
+    res.download(filePath, 'CineVerse_3D_OpenVerse26_Report.pdf', (err) => {
+      if (err && !res.headersSent) {
+        res.status(404).json({ error: 'Report PDF not found on server.' });
+      }
+    });
+  });
+
+  app.get('/download/report.docx', (_req, res) => {
+    const filePath = path.resolve(__dirname, 'CineVerse_3D_OpenVerse26_Report.docx');
+    res.download(filePath, 'CineVerse_3D_OpenVerse26_Report.docx', (err) => {
+      if (err && !res.headersSent) {
+        res.status(404).json({ error: 'Report DOCX not found on server.' });
+      }
+    });
+  });
+
+  app.get('/download/user-guide.pdf', (_req, res) => {
+    const filePath = path.resolve(__dirname, 'CineVerse_3D_User_Guide.pdf');
+    res.download(filePath, 'CineVerse_3D_User_Guide.pdf', (err) => {
+      if (err && !res.headersSent) {
+        res.status(404).json({ error: 'User Guide PDF not found on server.' });
+      }
+    });
+  });
+
+  app.get('/download/user-guide.docx', (_req, res) => {
+    const filePath = path.resolve(__dirname, 'CineVerse_3D_User_Guide.docx');
+    res.download(filePath, 'CineVerse_3D_User_Guide.docx', (err) => {
+      if (err && !res.headersSent) {
+        res.status(404).json({ error: 'User Guide DOCX not found on server.' });
+      }
+    });
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
